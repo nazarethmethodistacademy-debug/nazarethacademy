@@ -21029,6 +21029,25 @@ async function wrRefreshPnlAiNote() {
   }
 }
 
+/** Weekly-report date for a fee transaction. Payments/clears use their own date. An adjustment
+ *  (Edit Payment) belongs to the date of the payment it corrects — so correcting an earlier week's
+ *  payment today does NOT land in this week's report. Falls back to the adjustment's own date. */
+function wrFeeTxEffectiveDateFn() {
+  const pays = {};
+  (db.txHistory || []).forEach(t => {
+    if (!t || t.type !== 'payment' || !isApprovedFeeTx(t) || !t.date) return;
+    (pays[t.studentId + '|' + t.term] = pays[t.studentId + '|' + t.term] || []).push(t);
+  });
+  return function (t) {
+    if (!t || (t.type !== 'adjustment_add' && t.type !== 'adjustment_sub')) return t && t.date;
+    if (t.effectiveDate) return t.effectiveDate;
+    const list = (pays[t.studentId + '|' + t.term] || []).filter(p => p.date <= t.date && (p.timestamp || 0) <= (t.timestamp || Infinity));
+    if (!list.length) return t.date;
+    list.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.timestamp || 0) - (b.timestamp || 0));
+    return list[list.length - 1].date;
+  };
+}
+
 function renderWeeklyReport() {
   const el = document.getElementById('wr-inner');
   if (!el) return;
@@ -21047,8 +21066,9 @@ function renderWeeklyReport() {
   // Adjustments (from Edit Payment) and clears count too — with a signed amount — since they
   // move real cash exactly like a payment does, and now post the same way to the General Ledger.
   const FEE_CASH_TYPES = { payment: 1, adjustment_add: 1, adjustment_sub: -1, clear: -1 };
-  const tuitionEntries = (db.txHistory || []).filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t) && inWeek(t.date))
-    .map(t => ({ ...t, amount: t.amount * FEE_CASH_TYPES[t.type] }));
+  const wrEff = wrFeeTxEffectiveDateFn();
+  const tuitionEntries = (db.txHistory || []).filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t) && inWeek(wrEff(t)))
+    .map(t => ({ ...t, date: wrEff(t), amount: t.amount * FEE_CASH_TYPES[t.type] }));
   // "Admission Fees" category entries are pulled out and combined with the
   // registration-based admission fee below, so they aren't counted twice.
   const otherRevEntries = (db.revenue || []).filter(r => isPostedFin(r) && inWeek(r.date) && r.cat !== 'Admission Fees');
@@ -21065,7 +21085,7 @@ function renderWeeklyReport() {
   // (arrears) before any of it counted as current-year tuition.
   const _allPayments = (db.txHistory || [])
     .filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t))
-    .map(t => ({ ...t, amount: t.amount * FEE_CASH_TYPES[t.type] }))
+    .map(t => ({ ...t, date: wrEff(t), amount: t.amount * FEE_CASH_TYPES[t.type] }))
     .slice()
     .sort((a,b) => (a.date||'').localeCompare(b.date||'') || (a.timestamp||0) - (b.timestamp||0));
   const _paidSoFar = {};
@@ -39743,9 +39763,10 @@ function buildWeeklyReportAiData(wkStart, wkEnd) {
     const isApproved = t => (typeof isApprovedFeeTx !== 'function') || isApprovedFeeTx(t);
     const isPosted = r => (typeof isPostedFin !== 'function') || isPostedFin(r);
 
+    const wrEff = (typeof wrFeeTxEffectiveDateFn === 'function') ? wrFeeTxEffectiveDateFn() : (t => t.date);
     const tuitionEntries = (db.txHistory || [])
-      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t) && inWeek(t.date))
-      .map(t => ({ ...t, amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }));
+      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t) && inWeek(wrEff(t)))
+      .map(t => ({ ...t, date: wrEff(t), amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }));
     const otherRevEntries = (db.revenue || []).filter(r => isPosted(r) && inWeek(r.date) && r.cat !== 'Admission Fees');
     const admRevEntries = (db.revenue || []).filter(r => isPosted(r) && inWeek(r.date) && r.cat === 'Admission Fees');
     const expEntries = (db.expenses || []).filter(e => isPosted(e) && inWeek(e.date));
@@ -39756,7 +39777,7 @@ function buildWeeklyReportAiData(wkStart, wkEnd) {
     // Arrears portion of fee payments (same approach as renderWeeklyReport)
     const _allPayments = (db.txHistory || [])
       .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t))
-      .map(t => ({ ...t, amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }))
+      .map(t => ({ ...t, date: wrEff(t), amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }))
       .slice()
       .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.timestamp || 0) - (b.timestamp || 0));
     const _paidSoFar = {};
