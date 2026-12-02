@@ -18311,6 +18311,28 @@ function restorePaymentListState() {
   try { restorePaymentListView(); } catch (e) {}
 }
 
+/** Where a student's money actually goes: OLDEST FIRST.
+ *  Everything paid (the sum of all term payments) clears the brought-forward arrears first,
+ *  then Term 1's fee, then Term 2's, then Term 3's. Any amount beyond every fee stays on the
+ *  term it was paid into. Display/receipt logic only — stored payments and cash/revenue are
+ *  never changed, so reports that total db.payments stay correct.
+ *  `adjust` = {term: delta} lets callers ask "what did it look like before this payment?". */
+function payAllocation(studentId, adjust) {
+  adjust = adjust || {};
+  const cf = Math.max(0, (db.carryForwards && db.carryForwards[studentId]) || 0);
+  const fees = TERMS.map(t => getStudentFee(studentId, t));
+  const paid = TERMS.map(t => (((db.payments || {})[studentId + '|' + t] || {}).paid || 0) + (adjust[t] || 0));
+  let pool = Math.max(0, paid.reduce((a, b) => a + b, 0));
+  const cfPaid = Math.min(cf, pool); pool -= cfPaid;
+  const applied = TERMS.map((t, i) => { const x = Math.min(Math.max(0, fees[i]), pool); pool -= x; return x; });
+  if (pool > 0.004) { // overpayment — keep it on the last term that received money
+    let idx = -1; paid.forEach((p, i) => { if (p > 0) idx = i; });
+    if (idx < 0) idx = TERMS.length - 1;
+    applied[idx] += pool;
+  }
+  return { cf, cfPaid, cfBal: cf - cfPaid, terms: TERMS.map((t, i) => ({ term: t, fee: fees[i], paid: applied[i], bal: fees[i] - applied[i] })) };
+}
+
 function renderPayments() {
   const canEdit = canEditCurrentPage('payment');
   const recordBtn = document.getElementById('pay-record-btn');
@@ -18331,7 +18353,9 @@ function renderPayments() {
   const cfBanner = document.getElementById('cf-banner');
   const cfDetail = document.getElementById('cf-banner-detail');
   if (cfBanner && db.carryForwards) {
-    const cfEntries = Object.entries(db.carryForwards).filter(([,v]) => v > 0);
+    // Outstanding arrears only — money already paid is applied to arrears first
+    const cfEntries = Object.entries(db.carryForwards).filter(([,v]) => v > 0)
+      .map(([id, v]) => [id, payAllocation(id).cfBal]).filter(([,v]) => v > 0.004);
     if (cfEntries.length > 0) {
       const totalCF = cfEntries.reduce((sum,[,v]) => sum + v, 0);
       cfBanner.style.display = 'flex';
@@ -18357,10 +18381,10 @@ function renderPayments() {
     const isAdmitted = s.status === 'Admitted' || s.status === 'Pending';
     const isScholarship = s.status === 'Scholarship';
     const admNum = TERM_ORDER[s.feeTerm] || 1;
-    let termData = TERMS.map(t => {
-      const key = s.id+'|'+t;
-      const fee = getStudentFee(s.id, t);
-      const paid = (db.payments[key]||{paid:0}).paid;
+    const _al = payAllocation(s.id);
+    let termData = TERMS.map((t, _ti) => {
+      const fee = _al.terms[_ti].fee;
+      const paid = _al.terms[_ti].paid;   // oldest-first: arrears are cleared before current fees
       const bal = fee - paid;
       const waived = isScholarship || (isAdmitted && (TERM_ORDER[t] || 0) <= admNum);
       const waivedLabel = isScholarship ? 'Scholarship' : 'Waived';
@@ -18369,15 +18393,18 @@ function renderPayments() {
     const c = calcStudentStatus(s.id);
     if (st === 'Outstanding') { if (c.status !== 'Partial' && c.status !== 'Unpaid') return; }
     else if (st && c.status !== st) return;
-    const cf = c.carryForward || 0;
-    const totalB    = termData.reduce((a,b)=>a+b.fee,0) + cf;
-    const totalPaid = termData.reduce((a,b)=>a+b.paid,0);
+    const cfFull = c.carryForward || 0;          // original brought-forward arrears
+    const cf = Math.max(0, _al.cfBal);           // arrears still owing after payments
+    const totalB    = termData.reduce((a,b)=>a+b.fee,0) + cfFull;
+    const totalPaid = c.totalPaid;
     const totalBal  = totalB - totalPaid;
     gTotB+=totalB; gTotPaid+=totalPaid; gTotBal+=totalBal; gTotCF+=cf;
     const sBadge = {Paid:'paid',Partial:'partial',Unpaid:'unpaid',Overpayment:'over'};
-    const cfCell = cf > 0
-      ? `<td style="text-align:right"><span style="background:var(--white)7e6;color:#b45309;font-size:11px;font-weight:600;padding:3px 8px;border-radius:20px;white-space:nowrap">⚠ ${fmt(cf)}</span></td>`
-      : `<td style="text-align:right;color:var(--muted);font-size:12px">—</td>`;
+    const cfCell = cf > 0.004
+      ? `<td style="text-align:right"><span style="background:#fef3c7;color:#b45309;font-size:11px;font-weight:600;padding:3px 8px;border-radius:20px;white-space:nowrap" title="B/F arrears GHS ${fmt(cfFull)} · paid ${fmt(_al.cfPaid)}">⚠ ${fmt(cf)}</span></td>`
+      : (cfFull > 0
+        ? `<td style="text-align:right"><span style="background:#e3f6ea;color:#1b6b3a;font-size:11px;font-weight:600;padding:3px 8px;border-radius:20px;white-space:nowrap" title="B/F arrears GHS ${fmt(cfFull)} fully cleared">✓ Cleared</span></td>`
+        : `<td style="text-align:right;color:var(--muted);font-size:12px">—</td>`);
     rendered.push(`<tr>
       <td style="font-size:11px;color:var(--muted);font-family:monospace">${s.id}</td>
       <td><b>${esc(s.name)}</b></td><td>${esc(s.cls)}</td>
@@ -18395,7 +18422,7 @@ function renderPayments() {
       <div class="mdc-top">
         <div>
           <div class="mdc-name">${esc(s.name)}</div>
-          <div class="mdc-meta">${esc(s.cls)} · ${esc(s.id)}${cf > 0 ? ' · B/F ' + fmt(cf) : ''}</div>
+          <div class="mdc-meta">${esc(s.cls)} · ${esc(s.id)}${cf > 0.004 ? ' · B/F ' + fmt(cf) : (cfFull > 0 ? ' · B/F cleared' : '')}</div>
         </div>
         <span class="badge badge-${sBadge[c.status]}">${c.status}</span>
       </div>
@@ -18813,9 +18840,26 @@ async function sendPaymentSMS({ studentName, studentId, term, amount, balance, p
   if (destinations.length === 0) return;
 
   const disp = yearKeyToDisplay(ACTIVE_YEAR);
-  const balLine = cfg.includeBalance && balance != null
-    ? `\n${term} Balance: GHS ${fmt(balance)}.`
-    : '';
+  // Oldest-first split of THIS payment: arrears first, then the earliest unpaid term(s)
+  let splitLine = '', balLine = '';
+  try {
+    const after  = payAllocation(studentId);
+    const before = payAllocation(studentId, { [term]: -amount });
+    const clearedArrears = after.cfPaid - before.cfPaid;
+    const parts = [];
+    if (clearedArrears > 0.004) parts.push(`Previous arrears cleared: GHS ${fmt(clearedArrears)}`);
+    after.terms.forEach((t, i) => { const d = t.paid - before.terms[i].paid; if (d > 0.004) parts.push(`Applied to ${t.term}: GHS ${fmt(d)}`); });
+    if (parts.length) splitLine = '\n' + parts.join('\n') + '.';
+    if (cfg.includeBalance) {
+      const lines = [];
+      if (after.cf > 0) lines.push(`Previous arrears balance: GHS ${fmt(Math.max(0, after.cfBal))}`);
+      after.terms.forEach(t => { if (t.fee > 0 && (t.term === term || t.bal > 0.004)) lines.push(`${t.term} Balance: GHS ${fmt(Math.max(0, t.bal))}`); });
+      lines.push(`Total Balance: GHS ${fmt(Math.max(0, calcStudentStatus(studentId).bal))}`);
+      balLine = '\n' + lines.join('\n') + '.';
+    }
+  } catch (e) {
+    balLine = cfg.includeBalance && balance != null ? `\n${term} Balance: GHS ${fmt(balance)}.` : '';
+  }
   const text =
     `Ecole Systems\n` +
     `Payment Received!\n` +
@@ -18823,7 +18867,7 @@ async function sendPaymentSMS({ studentName, studentId, term, amount, balance, p
     `Term: ${term} · ${disp.long}\n` +
     `Amount: GHS ${fmt(amount)}` +
     (ref ? ` · Ref: ${ref}` : '') +
-    `.${balLine}\nThank you.`;
+    `.${splitLine}${balLine}\nThank you.`;
 
   queueSmsForApproval({ type: 'payment', label: 'Payment confirmation', studentName, studentId, term, phones: destinations, text, meta: 'GHS ' + fmt(amount) });
   toast('📋 Payment SMS queued for approval (' + destinations.length + ' recipient' + (destinations.length!==1?'s':'') + ')');
@@ -21062,6 +21106,40 @@ function wrFeeTxEffectiveDateFn() {
   };
 }
 
+// Drill-through window for a Weekly Report KPI card (data prepared in renderWeeklyReport).
+function wrDrill(key) {
+  const D = (window._wrDrill || {})[key]; if (!D) return;
+  const fm = v => (v < 0 ? '-' : '') + fmt(Math.abs(v));
+  const fmtDisplay = iso => { try { return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return iso || ''; } };
+  let m = document.getElementById('wr-drill-modal'); if (m) m.remove();
+  m = document.createElement('div'); m.className = 'modal-overlay open'; m.id = 'wr-drill-modal';
+  const secHtml = D.sections.map(s => {
+    if (s.people) {
+      return `<div style="font-weight:700;margin:14px 0 6px">${esc(s.title)}</div>` + (s.rows.length
+        ? `<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><thead><tr><th>Date</th><th>${_wrShowNames ? 'Student' : 'Class'}</th><th>${_wrShowNames ? 'Class' : ''}</th></tr></thead><tbody>${s.rows.map(r => `<tr><td style="white-space:nowrap">${r.date ? fmtDisplay(r.date) : '—'}</td><td>${esc(r.who)}</td><td>${esc(r.cls)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div style="color:var(--muted);font-size:12px">None this week.</div>');
+    }
+    const tot = s.rows.reduce((a, r) => a + (r.amount || 0), 0);
+    return `<div style="font-weight:700;margin:14px 0 6px">${esc(s.title)} <span style="font-weight:400;color:var(--muted)">(${s.rows.length})</span></div>` + (s.rows.length
+      ? `<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><thead><tr><th>Date</th><th>Description</th><th>Method</th><th style="text-align:right">Amount</th></tr></thead><tbody>${s.rows.map(r => `<tr${r.isArrears ? ' style="background:#fef3c7"' : ''}><td style="white-space:nowrap">${fmtDisplay(r.date)}</td><td>${esc(r.desc)}</td><td>${esc(r.method)}</td><td style="text-align:right;color:${r.amount < 0 ? 'var(--red)' : s.color}">${fm(r.amount)}</td></tr>`).join('')}<tr style="font-weight:700;border-top:2px solid var(--border)"><td colspan="3">Total</td><td style="text-align:right">${fm(tot)}</td></tr></tbody></table></div>`
+      : '<div style="color:var(--muted);font-size:12px">No entries this week.</div>');
+  }).join('');
+  let listed, check = '';
+  if (D.count) { listed = D.sections[0].rows.length; check = listed === D.card ? `<div style="color:var(--green);font-size:12px;margin-top:10px">✓ ${listed} listed = card figure (${D.card})</div>` : ''; }
+  else {
+    listed = D.netMode ? D.groups.reduce((a, g) => a + g.amount, 0) : D.sections.reduce((a, s) => a + s.rows.reduce((x, r) => x + (r.amount || 0), 0), 0);
+    const diff = Math.round((D.card - listed) * 100) / 100;
+    check = Math.abs(diff) < 0.005
+      ? `<div style="color:var(--green);font-size:12px;margin-top:10px">✓ Items listed add up exactly to the card figure: <b>GHS ${fm(D.card)}</b></div>`
+      : `<div style="color:#b45309;font-size:12px;margin-top:10px">⚠ Items listed total GHS ${fm(listed)} but the card shows GHS ${fm(D.card)} (difference GHS ${fm(diff)}).</div>`;
+  }
+  const groups = (D.groups && D.groups.length) ? `<div style="font-weight:700;margin:6px 0">Composition</div><table style="width:100%;font-size:13px"><tbody>${D.groups.map(g => `<tr><td style="padding:5px 4px 5px 12px">${esc(g.label)}</td><td style="text-align:right;padding:5px 4px">${g.amount ? fm(g.amount) : '—'}</td></tr>`).join('')}<tr style="font-weight:700;border-top:2px solid var(--border)"><td style="padding:7px 4px 7px 12px">${key === 'net' ? 'Net' : 'Total'}</td><td style="text-align:right;padding:7px 4px">${fm(D.groups.reduce((a, g) => a + g.amount, 0))}</td></tr></tbody></table>` : '';
+  m.innerHTML = `<div class="modal" style="width:760px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🔍 ${esc(D.title)} — ${D.count ? D.card : 'GHS ' + fm(D.card)}</span><button class="modal-close" onclick="document.getElementById('wr-drill-modal').remove()">✕</button></div>
+    <div style="padding:6px 20px 16px;overflow:auto">${D.note ? `<div style="font-size:12px;color:var(--muted);margin:8px 0">${esc(D.note)}</div>` : ''}${groups}${secHtml}${check}</div></div>`;
+  document.body.appendChild(m);
+}
+
 function renderWeeklyReport() {
   const el = document.getElementById('wr-inner');
   if (!el) return;
@@ -21103,6 +21181,7 @@ function renderWeeklyReport() {
     .slice()
     .sort((a,b) => (a.date||'').localeCompare(b.date||'') || (a.timestamp||0) - (b.timestamp||0));
   const _paidSoFar = {};
+  const _arrearsById = {};   // tx id → part of that payment that cleared previous arrears
   let arrearsTotal = 0;
   _allPayments.forEach(t => {
     const sid = t.studentId;
@@ -21111,7 +21190,9 @@ function renderWeeklyReport() {
     const after  = before + (t.amount || 0);
     if (cf > 0 && inWeek(t.date)) {
       // Portion of THIS payment that fell inside the still-unpaid arrears band
-      arrearsTotal += Math.max(0, Math.min(cf, after) - Math.min(cf, before));
+      const _part = Math.max(0, Math.min(cf, after) - Math.min(cf, before));
+      arrearsTotal += _part;
+      if (_part > 0.004 && t.id != null && (t.amount || 0) > 0) _arrearsById[t.id] = (_arrearsById[t.id] || 0) + _part;
     }
     _paidSoFar[sid] = after;
   });
@@ -21143,7 +21224,7 @@ function renderWeeklyReport() {
     { label: 'Tuition Fees',            amount: tuitionOnlyTotal, note: 'Current-year fee payments received' },
     { label: 'Admission Fees',          amount: admissionTotal,   note: 'One-time fees from students registered this week' },
     { label: 'Feeding Fees',            amount: feedingTotal,     note: 'Daily collections (Feeding Revenue) + Revenue Tracker → Feeding Fees' },
-    { label: 'Fees in Arrears Received',amount: arrearsTotal,     note: 'Payments clearing prior-year balances' },
+    { label: 'Fees in Arrears Received',amount: arrearsTotal,     note: 'Payments clear prior-year arrears first, then current fees' },
     { label: 'Others',                  amount: othersTotal,      note: 'All other revenue categories' }
   ];
 
@@ -21174,27 +21255,38 @@ function renderWeeklyReport() {
 
   // Detailed transaction lists
   const revRows = [
-    ...tuitionEntries.map(t => {
+    ...tuitionEntries.flatMap(t => {
       const s = db.admissions.find(a=>a.id===t.studentId);
+      const who = _wrShowNames ? (s ? s.name : t.studentId) : (s ? s.cls : '');
       const tag = t.type === 'payment' ? '' : t.type === 'adjustment_add' ? ' [Adjustment]' : t.type === 'adjustment_sub' ? ' [Adjustment ↓]' : ' [Cleared]';
-      return { date: t.date, desc: `Tuition — ${_wrShowNames ? (s ? s.name : t.studentId) : (s ? s.cls : '')} (${t.term})${tag}`, method: t.method||'—', amount: t.amount };
+      // A payment that first cleared previous arrears is shown as TWO lines:
+      // the arrears part, then what was left for the current term's fees.
+      const ar = Math.min(t.amount || 0, Math.round((_arrearsById[t.id] || 0) * 100) / 100);
+      if (t.type === 'payment' && ar > 0.004) {
+        const rest = Math.round(((t.amount || 0) - ar) * 100) / 100;
+        const out = [{ date: t.date, desc: `Arrears cleared (previous balance b/f) — ${who}`, method: t.method||'—', amount: ar, isArrears: true, kind: 'arrears', grp: 'Previous arrears cleared' }];
+        if (rest > 0.004) out.push({ date: t.date, desc: `Tuition — ${who} (${t.term}) · after arrears`, method: t.method||'—', amount: rest, kind: 'tuition', grp: 'Payments received (after arrears)' });
+        return out;
+      }
+      return [{ date: t.date, desc: `Tuition — ${who} (${t.term})${tag}`, method: t.method||'—', amount: t.amount, kind: 'tuition', grp: t.type === 'payment' ? 'Payments received (after arrears)' : (t.type === 'clear' ? 'Cleared payments' : 'Adjustments') }];
     }),
     ...admittedForFee.filter(s => (s.fee||0) > 0).map(s => ({
       date: s.createdDate || s.appdate,
       desc: `Admission Fee — ${_wrShowNames ? s.name : s.cls}`,
       method: s.feeMode || 'Cash',
-      amount: s.fee
+      amount: s.fee, kind: 'admission', grp: 'Registration admission fees'
     })),
-    ...feedingCollected.map(f => ({ date: f.date, desc: `Feeding Fees — ${f.cls} (${f.count} pupil${f.count!==1?'s':''})`, method: 'Cash', amount: f.amount })),
-    ...otherRevEntries.map(r => ({ date: r.date, desc: `${r.cat}${r.notes ? ' — ' + r.notes : ''}`, method: r.mode||'—', amount: r.amount }))
+    ...admRevEntries.map(r => ({ date: r.date, desc: `${r.cat}${r.notes ? ' — ' + r.notes : ''}`, method: r.mode||'—', amount: r.amount, kind: 'admission', grp: 'Revenue Tracker — Admission Fees' })),
+    ...feedingCollected.map(f => ({ date: f.date, desc: `Feeding Fees — ${f.cls} (${f.count} pupil${f.count!==1?'s':''})`, method: 'Cash', amount: f.amount, kind: 'feeding', grp: 'Daily feeding collections' })),
+    ...otherRevEntries.map(r => ({ date: r.date, desc: `${r.cat}${r.notes ? ' — ' + r.notes : ''}`, method: r.mode||'—', amount: r.amount, kind: FEEDING_CATS.includes(r.cat) ? 'feeding' : 'other', grp: FEEDING_CATS.includes(r.cat) ? 'Revenue Tracker — Feeding Fees' : (r.cat || 'Other') }))
   ].sort((a,b) => a.date.localeCompare(b.date));
 
-  const expRows = expEntries.map(r => ({ date: r.date, desc: `${r.cat}${r.notes ? ' — ' + r.notes : ''}`, method: r.mode||'—', amount: r.amount }))
+  const expRows = expEntries.map(r => ({ date: r.date, desc: `${r.cat}${r.notes ? ' — ' + r.notes : ''}`, method: r.mode||'—', amount: r.amount, grp: r.cat || 'Uncategorized' }))
     .sort((a,b) => a.date.localeCompare(b.date));
 
   const txTable = (rows, colorVar) => rows.length
     ? `<table><thead><tr><th>Date</th><th>Description</th><th>Method</th><th style="text-align:right">Amount</th></tr></thead><tbody>
-        ${rows.map(r => `<tr><td style="white-space:nowrap">${fmtDisplay(r.date)}</td><td>${esc(r.desc)}</td><td>${esc(r.method)}</td><td style="text-align:right;color:${r.amount<0?'var(--red)':colorVar}">${r.amount<0?'-':''}${fmt(Math.abs(r.amount))}</td></tr>`).join('')}
+        ${rows.map(r => `<tr${r.isArrears ? ' style="background:#fef3c7"' : ''}><td style="white-space:nowrap">${fmtDisplay(r.date)}</td><td>${r.isArrears ? '<b>' + esc(r.desc) + '</b>' : esc(r.desc)}</td><td>${esc(r.method)}</td><td style="text-align:right;color:${r.amount<0?'var(--red)':colorVar}">${r.amount<0?'-':''}${fmt(Math.abs(r.amount))}</td></tr>`).join('')}
       </tbody></table>`
     : `<div class="empty-state" style="padding:24px"><div class="icon">📭</div>No entries this week</div>`;
 
@@ -21226,6 +21318,30 @@ function renderWeeklyReport() {
     revBreakdown, expEntries
   });
   const wkRanking = computeWeeklyTeacherRanking(wkStart, wkEnd);
+  // ── KPI drill-through: exactly what makes up each headline figure ──
+  // Built from the very same rows/variables used above, so every list adds up to its card.
+  const _sum = rs => rs.reduce((a, r) => a + (r.amount || 0), 0);
+  const _byGrp = rs => { const m = {}; rs.forEach(r => { const g = r.grp || 'Other'; m[g] = (m[g] || 0) + (r.amount || 0); }); return Object.keys(m).map(k => ({ label: k, amount: m[k] })); };
+  const _kindRows = k => revRows.filter(r => r.kind === k);
+  const _people = (list, dateKey, dateLabel) => ({ people: true, title: dateLabel, rows: list.map(a => ({ date: a[dateKey] || a.createdDate || a.appdate || '', who: _wrShowNames ? a.name : a.cls, cls: _wrShowNames ? a.cls : '', fee: a.fee })) });
+  window._wrDrill = {
+    rev: { title: 'Total Revenue Received', card: totalRevenue, groups: [
+        { label: 'Tuition Fees', amount: _sum(_kindRows('tuition')) }, { label: 'Admission Fees', amount: _sum(_kindRows('admission')) },
+        { label: 'Feeding Fees', amount: _sum(_kindRows('feeding')) }, { label: 'Fees in Arrears Received', amount: _sum(_kindRows('arrears')) },
+        { label: 'Others', amount: _sum(_kindRows('other')) }], sections: [{ title: 'Every revenue item this week', rows: revRows, color: 'var(--green)' }] },
+    exp: { title: 'Total Expenses Recorded', card: totalExpenses, groups: _byGrp(expRows), sections: [{ title: 'Every expense this week', rows: expRows, color: 'var(--red)' }] },
+    net: { title: 'Net for the Week', card: net, groups: [{ label: 'Total revenue received', amount: totalRevenue }, { label: 'Less: total expenses recorded', amount: -totalExpenses }],
+        sections: [{ title: 'Revenue', rows: revRows, color: 'var(--green)' }, { title: 'Expenses', rows: expRows, color: 'var(--red)' }], netMode: true },
+    tuition: { title: 'Tuition', card: tuitionOnlyTotal, groups: _byGrp(_kindRows('tuition')), sections: [{ title: 'Tuition items (current-year fees, after arrears)', rows: _kindRows('tuition'), color: 'var(--green)' }],
+        note: 'Payments are applied to previous arrears first; only what is left counts here as current-year tuition. Adjustments and cleared payments are shown with their own tags.' },
+    admission: { title: 'Admission Fees', card: admissionTotal, groups: _byGrp(_kindRows('admission')), sections: [{ title: 'Admission fee items', rows: _kindRows('admission'), color: 'var(--green)' }] },
+    feeding: { title: 'Feeding', card: feedingTotal, groups: _byGrp(_kindRows('feeding')), sections: [{ title: 'Feeding items', rows: _kindRows('feeding'), color: 'var(--green)' }] },
+    arrears: { title: 'Fees in Arrears Received', card: arrearsTotal, groups: _byGrp(_kindRows('arrears')), sections: [{ title: 'Payments that cleared previous arrears', rows: _kindRows('arrears'), color: '#b45309' }],
+        note: 'The part of each payment that cleared the brought-forward (previous) balance before any of it counted as current-year tuition.' },
+    others: { title: 'Others', card: othersTotal, groups: _byGrp(_kindRows('other')), sections: [{ title: 'Other revenue items', rows: _kindRows('other'), color: 'var(--green)' }] },
+    admitted: { title: 'Students Admitted This Week', card: admittedThisWeek.length, count: true, sections: [_people(admittedThisWeek, 'createdDate', 'Admitted this week')] },
+    withdrawn: { title: 'Students Withdrawn This Week', card: withdrawnThisWeek.length, count: true, sections: [_people(withdrawnThisWeek, 'withdrawnDate', 'Withdrawn this week')] }
+  };
 
   el.innerHTML = `
     <div class="section-header">
@@ -21269,16 +21385,16 @@ function renderWeeklyReport() {
     </div>
 
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px">
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="color:var(--green)">${fmt(totalRevenue)}</div><div class="sr-stat-label">Total Revenue Received</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="color:var(--red)">${fmt(totalExpenses)}</div><div class="sr-stat-label">Total Expenses Recorded</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="${net>=0?'color:var(--green)':'color:var(--red)'}">${fmt(net)}</div><div class="sr-stat-label">Net for the Week</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value">${fmt(tuitionOnlyTotal)}</div><div class="sr-stat-label">Tuition</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="color:var(--green)">${fmt(admissionTotal)}</div><div class="sr-stat-label">Admission Fees (GHS)</div><div style="font-size:10px;color:var(--muted);margin-top:4px">Registration + tracker this week</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value">${fmt(feedingTotal)}</div><div class="sr-stat-label">Feeding</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value">${fmt(arrearsTotal)}</div><div class="sr-stat-label">Fees in Arrears Received</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value">${fmt(othersTotal)}</div><div class="sr-stat-label">Others</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="color:var(--green)">${admittedThisWeek.length}</div><div class="sr-stat-label">Students Admitted This Week</div><div style="font-size:10px;color:var(--muted);margin-top:4px">Fees GHS ${fmt(admissionTotal)}</div></div>
-      <div class="sr-stat-card" style="min-width:160px"><div class="sr-stat-value" style="color:var(--red)">${withdrawnThisWeek.length}</div><div class="sr-stat-label">Students Withdrawn This Week</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('rev')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="color:var(--green)">${fmt(totalRevenue)}</div><div class="sr-stat-label">Total Revenue Received</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('exp')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="color:var(--red)">${fmt(totalExpenses)}</div><div class="sr-stat-label">Total Expenses Recorded</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('net')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="${net>=0?'color:var(--green)':'color:var(--red)'}">${fmt(net)}</div><div class="sr-stat-label">Net for the Week</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('tuition')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value">${fmt(tuitionOnlyTotal)}</div><div class="sr-stat-label">Tuition</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('admission')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="color:var(--green)">${fmt(admissionTotal)}</div><div class="sr-stat-label">Admission Fees (GHS)</div><div style="font-size:10px;color:var(--muted);margin-top:4px">Registration + tracker this week</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('feeding')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value">${fmt(feedingTotal)}</div><div class="sr-stat-label">Feeding</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('arrears')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value">${fmt(arrearsTotal)}</div><div class="sr-stat-label">Fees in Arrears Received</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('others')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value">${fmt(othersTotal)}</div><div class="sr-stat-label">Others</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('admitted')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="color:var(--green)">${admittedThisWeek.length}</div><div class="sr-stat-label">Students Admitted This Week</div><div style="font-size:10px;color:var(--muted);margin-top:4px">Fees GHS ${fmt(admissionTotal)}</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
+      <div class="sr-stat-card" style="min-width:160px;cursor:pointer" onclick="wrDrill('withdrawn')" title="Click to see exactly what makes up this figure"><div class="sr-stat-value" style="color:var(--red)">${withdrawnThisWeek.length}</div><div class="sr-stat-label">Students Withdrawn This Week</div><div class="no-print" style="font-size:10px;color:var(--gold);margin-top:4px">🔍 View breakdown</div></div>
     </div>
 
     <div class="card" style="margin-bottom:16px">
