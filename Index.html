@@ -13009,6 +13009,46 @@ function isFeeBalanceTxType(type) {
   return type === 'payment' || type === 'adjustment_add' || type === 'adjustment_sub' || type === 'clear';
 }
 
+/** Ids of fee tx that were wiped out by "Clear payments": each approved clear plus
+ *  the approved payments/adjustments (same student + term) recorded before it.
+ *  These net to zero, so every report leaves them out instead of listing +X and −X.
+ *  A group is only hidden when all of it went through the same cash account as the
+ *  clear (e.g. Cash in, Cash out) — then hiding it changes no total or balance anywhere.
+ *  If a Bank/MoMo payment was cleared as Cash it stays visible, because it really
+ *  moved money between accounts. The student's on-screen history keeps everything. */
+function feeTxVoidedByClearIds() {
+  const _acct = m => (typeof cashAccountForMode === 'function') ? cashAccountForMode(m || 'Cash') : (m || 'Cash');
+  const ids = new Set();
+  const byKey = {};
+  (db.txHistory || []).forEach(t => {
+    if (!t || !isFeeBalanceTxType(t.type) || !isApprovedFeeTx(t)) return;
+    (byKey[t.studentId + '|' + t.term] = byKey[t.studentId + '|' + t.term] || []).push(t);
+  });
+  Object.values(byKey).forEach(list => {
+    list.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0) || (a.id || 0) - (b.id || 0));
+    let open = [];
+    list.forEach(t => {
+      if (t.type === 'clear') {
+        const a = _acct(t.method);
+        const net = Math.round(open.reduce((x, o) => x + (o.amount || 0) * (o.type === 'adjustment_sub' ? -1 : 1), 0) * 100) / 100;
+        if (open.length && open.every(o => _acct(o.method) === a) && Math.abs(net - (t.amount || 0)) < 0.01) {
+          ids.add(t.id);
+          open.forEach(o => ids.add(o.id));
+        }
+        open = [];
+      } else {
+        open.push(t);
+      }
+    });
+  });
+  return ids;
+}
+/** Journal entries for reports: drops the fee postings of payments that were cleared, and the clear itself. */
+function reportJournalEntries(entries) {
+  const v = feeTxVoidedByClearIds();
+  return (entries || []).filter(je => !(je && je.source === 'fee' && v.has(je.sourceId)));
+}
+
 /**
  * Sum of APPROVED fee transactions for a student|term.
  * Pending / rejected never count. Missing status = legacy approved.
@@ -15151,7 +15191,8 @@ function printTxHistory() {
   if (!s) return;
 
   const status = calcStudentStatus(sid);
-  const entries = (db.txHistory || []).filter(tx => tx.studentId === sid);
+  const _voided = feeTxVoidedByClearIds();   // cleared payments + the clear cancel out — not printed
+  const entries = (db.txHistory || []).filter(tx => tx.studentId === sid && !_voided.has(tx.id));
 
   // Build term sections HTML
   const typeIcon  = { payment:'💳', adjustment_add:'↑', adjustment_sub:'↓', clear:'✕', manual:'✏' };
@@ -21159,7 +21200,8 @@ function renderWeeklyReport() {
   // move real cash exactly like a payment does, and now post the same way to the General Ledger.
   const FEE_CASH_TYPES = { payment: 1, adjustment_add: 1, adjustment_sub: -1, clear: -1 };
   const wrEff = wrFeeTxEffectiveDateFn();
-  const tuitionEntries = (db.txHistory || []).filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t) && inWeek(wrEff(t)))
+  const _voided = feeTxVoidedByClearIds();   // cleared payments + their reversals net to zero — leave both out
+  const tuitionEntries = (db.txHistory || []).filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t) && !_voided.has(t.id) && inWeek(wrEff(t)))
     .map(t => ({ ...t, date: wrEff(t), amount: t.amount * FEE_CASH_TYPES[t.type] }));
   // "Admission Fees" category entries are pulled out and combined with the
   // registration-based admission fee below, so they aren't counted twice.
@@ -21176,7 +21218,7 @@ function renderWeeklyReport() {
   // exactly how much of THIS week's money went to clearing db.carryForwards
   // (arrears) before any of it counted as current-year tuition.
   const _allPayments = (db.txHistory || [])
-    .filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t))
+    .filter(t => FEE_CASH_TYPES[t.type] && isApprovedFeeTx(t) && !_voided.has(t.id))
     .map(t => ({ ...t, date: wrEff(t), amount: t.amount * FEE_CASH_TYPES[t.type] }))
     .slice()
     .sort((a,b) => (a.date||'').localeCompare(b.date||'') || (a.timestamp||0) - (b.timestamp||0));
@@ -21333,7 +21375,7 @@ function renderWeeklyReport() {
     net: { title: 'Net for the Week', card: net, groups: [{ label: 'Total revenue received', amount: totalRevenue }, { label: 'Less: total expenses recorded', amount: -totalExpenses }],
         sections: [{ title: 'Revenue', rows: revRows, color: 'var(--green)' }, { title: 'Expenses', rows: expRows, color: 'var(--red)' }], netMode: true },
     tuition: { title: 'Tuition', card: tuitionOnlyTotal, groups: _byGrp(_kindRows('tuition')), sections: [{ title: 'Tuition items (current-year fees, after arrears)', rows: _kindRows('tuition'), color: 'var(--green)' }],
-        note: 'Payments are applied to previous arrears first; only what is left counts here as current-year tuition. Adjustments and cleared payments are shown with their own tags.' },
+        note: 'Payments are applied to previous arrears first; only what is left counts here as current-year tuition. Adjustments are shown with their own tag. Payments that were later cleared are left out along with the clear itself, since the two cancel out.' },
     admission: { title: 'Admission Fees', card: admissionTotal, groups: _byGrp(_kindRows('admission')), sections: [{ title: 'Admission fee items', rows: _kindRows('admission'), color: 'var(--green)' }] },
     feeding: { title: 'Feeding', card: feedingTotal, groups: _byGrp(_kindRows('feeding')), sections: [{ title: 'Feeding items', rows: _kindRows('feeding'), color: 'var(--green)' }] },
     arrears: { title: 'Fees in Arrears Received', card: arrearsTotal, groups: _byGrp(_kindRows('arrears')), sections: [{ title: 'Payments that cleared previous arrears', rows: _kindRows('arrears'), color: '#b45309' }],
@@ -39898,8 +39940,9 @@ function buildWeeklyReportAiData(wkStart, wkEnd) {
     const isPosted = r => (typeof isPostedFin !== 'function') || isPostedFin(r);
 
     const wrEff = (typeof wrFeeTxEffectiveDateFn === 'function') ? wrFeeTxEffectiveDateFn() : (t => t.date);
+    const _voided = (typeof feeTxVoidedByClearIds === 'function') ? feeTxVoidedByClearIds() : new Set();
     const tuitionEntries = (db.txHistory || [])
-      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t) && inWeek(wrEff(t)))
+      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t) && !_voided.has(t.id) && inWeek(wrEff(t)))
       .map(t => ({ ...t, date: wrEff(t), amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }));
     const otherRevEntries = (db.revenue || []).filter(r => isPosted(r) && inWeek(r.date) && r.cat !== 'Admission Fees');
     const admRevEntries = (db.revenue || []).filter(r => isPosted(r) && inWeek(r.date) && r.cat === 'Admission Fees');
@@ -39910,7 +39953,7 @@ function buildWeeklyReportAiData(wkStart, wkEnd) {
 
     // Arrears portion of fee payments (same approach as renderWeeklyReport)
     const _allPayments = (db.txHistory || [])
-      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t))
+      .filter(t => FEE_CASH_TYPES[t.type] && isApproved(t) && !_voided.has(t.id))
       .map(t => ({ ...t, date: wrEff(t), amount: (t.amount || 0) * FEE_CASH_TYPES[t.type] }))
       .slice()
       .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.timestamp || 0) - (b.timestamp || 0));
@@ -46858,7 +46901,8 @@ function renderGeneralLedger() {
     acctFilter = window._glPreselectAccount;
     window._glPreselectAccount = null;
   }
-  const entries = db.journalEntries || [];
+  // Payments that were later cleared (and the clear itself) net to zero — leave them out of the ledger view.
+  const entries = reportJournalEntries(db.journalEntries || []);
 
   const acctOptionsHtml = ['Asset','Liability','Equity','Revenue','Expense'].map(type => {
     const group = accounts.filter(a => a.type === type);
@@ -52902,8 +52946,9 @@ function renderBankAccount() {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId)) return;
     rows.push({ date: e.date, desc: e.desc, ref: e.ref, amount: e.amount || 0, direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
   });
+  const _voided = feeTxVoidedByClearIds();
   (db.txHistory || []).forEach(tx => {
-    if (!{payment:1,adjustment_add:1,adjustment_sub:1,clear:1}[tx.type] || !isApprovedFeeTx(tx) || tx.method !== 'Bank' || !inAcct(tx.bankAccountId)) return;
+    if (!{payment:1,adjustment_add:1,adjustment_sub:1,clear:1}[tx.type] || !isApprovedFeeTx(tx) || _voided.has(tx.id) || tx.method !== 'Bank' || !inAcct(tx.bankAccountId)) return;
     const s = (db.admissions || []).find(a => a.id === tx.studentId);
     const isReversal = tx.type === 'adjustment_sub' || tx.type === 'clear';
     const label = tx.type === 'payment' ? 'fee payment' : tx.type === 'clear' ? 'payments cleared' : (isReversal ? 'fee adjustment (−)' : 'fee adjustment (+)');
@@ -53473,8 +53518,9 @@ function buildBankCashBookRows(acctId, opts) {
       amount: e.amount || 0, direction: 'out', source: 'expense', sourceId: e.id
     });
   });
+  const _voided = feeTxVoidedByClearIds();
   (db.txHistory || []).forEach(tx => {
-    if (!{ payment:1, adjustment_add:1, adjustment_sub:1, clear:1 }[tx.type]) return;
+    if (!{ payment:1, adjustment_add:1, adjustment_sub:1, clear:1 }[tx.type] || _voided.has(tx.id)) return;
     if (!isApprovedFeeTx(tx) || tx.method !== 'Bank' || !inAcct(tx.bankAccountId) || !inRange(tx.date)) return;
     const s = (db.admissions || []).find(a => a.id === tx.studentId);
     const isRev = tx.type === 'adjustment_sub' || tx.type === 'clear';
