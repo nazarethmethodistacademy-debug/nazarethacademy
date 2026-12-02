@@ -18600,17 +18600,31 @@ function ssClose(prefix) {
 // ══════════════════════════════════════════════
 const SMS_CONFIG_KEY = 'nazareth_sms_config';
 
+// SMS settings are SCHOOL-WIDE: they live in the shared database (db.smsConfig) so every
+// user on every device sends with the same settings. (They used to live only in this
+// browser's localStorage, so only the device where the Admin switched SMS on could send.)
+// localStorage is kept as an offline fallback and as the source for a one-time migration.
 function loadSmsConfig() {
+  const DEF = { enabled: false, senderId: 'NazarethAca', includeBalance: true };
+  let local = null;
+  try { const raw = localStorage.getItem(SMS_CONFIG_KEY); if (raw) local = JSON.parse(raw); } catch (e) {}
+  const shared = (typeof db !== 'undefined' && db && db.smsConfig && typeof db.smsConfig === 'object') ? db.smsConfig : null;
+  if (shared) return Object.assign({}, DEF, shared);
+  // One-time migration: Admin's device already has SMS configured → publish it to everyone.
   try {
-    const raw = localStorage.getItem(SMS_CONFIG_KEY);
-    return raw ? JSON.parse(raw) : { enabled: false, senderId: 'NazarethAca', includeBalance: true };
-  } catch(e) {
-    return { enabled: false, senderId: 'NazarethAca', includeBalance: true };
-  }
+    if (local && local.enabled && currentUser && currentUser.role === 'Admin' && window._dbLoaded && !db.yearLocked && !window._smsCfgMigrating) {
+      window._smsCfgMigrating = true;
+      db.smsConfig = { enabled: !!local.enabled, senderId: local.senderId || DEF.senderId, includeBalance: local.includeBalance !== false };
+      saveDb();
+      return Object.assign({}, DEF, db.smsConfig);
+    }
+  } catch (e) {}
+  return local ? Object.assign({}, DEF, local) : DEF;
 }
 
 function saveSmsConfig(cfg) {
   safeLocalStorageSet(SMS_CONFIG_KEY, JSON.stringify(cfg));
+  try { db.smsConfig = { enabled: !!cfg.enabled, senderId: cfg.senderId, includeBalance: cfg.includeBalance !== false }; saveDb(); } catch (e) {}
 }
 
 function formatPhone(raw) {
@@ -21029,7 +21043,7 @@ async function wrRefreshPnlAiNote() {
   }
 }
 
-/** Weekly-report date for a fee transaction. Payments/clears use their own date. An adjustment
+/** Weekly-report date for a fee transaction. Payments/clears use their own date. An adjustment or clear
  *  (Edit Payment) belongs to the date of the payment it corrects — so correcting an earlier week's
  *  payment today does NOT land in this week's report. Falls back to the adjustment's own date. */
 function wrFeeTxEffectiveDateFn() {
@@ -21039,7 +21053,7 @@ function wrFeeTxEffectiveDateFn() {
     (pays[t.studentId + '|' + t.term] = pays[t.studentId + '|' + t.term] || []).push(t);
   });
   return function (t) {
-    if (!t || (t.type !== 'adjustment_add' && t.type !== 'adjustment_sub')) return t && t.date;
+    if (!t || (t.type !== 'adjustment_add' && t.type !== 'adjustment_sub' && t.type !== 'clear')) return t && t.date;
     if (t.effectiveDate) return t.effectiveDate;
     const list = (pays[t.studentId + '|' + t.term] || []).filter(p => p.date <= t.date && (p.timestamp || 0) <= (t.timestamp || Infinity));
     if (!list.length) return t.date;
@@ -28786,6 +28800,8 @@ function defaultPagePermission(role, page) {
   if (page === 'appraisals') {
     return role === 'Headteacher' ? 'edit' : 'none';
   }
+  // Announcements — Headteacher can send by default (Admin can change this in Access Control)
+  if (page === 'announcements' && role === 'Headteacher') return 'edit';
   if (role === 'Teacher' || role === 'Class Teacher') {
     return TEACHER_DEFAULT_PAGES.includes(page) ? 'edit' : 'none';
   }
@@ -29061,6 +29077,8 @@ function applyRoleUI(role) {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
+    // Announcements: show for teachers only when Admin has granted it in Access Control
+    try { const an = document.getElementById('nav-section-announcements'); if (an && canAccessPage('announcements')) an.style.display = ''; } catch (e) {}
     if (teacherHomeSection) teacherHomeSection.style.display = '';
     // Auto-expand Academic nav. NOTE: we deliberately do NOT navigate('grades') here —
     // at this point the shared active-year check and initDb() data load for the correct
@@ -56597,6 +56615,7 @@ function wireGeneralAnnouncementHandlers(phoneList, audience) {
   };
 
   window['annSendBulk'] = async function() {
+    if (!canEditCurrentPage('announcements')) { toast('⛔ You have view-only access to Announcements'); return; }
     const msg = (document.getElementById('ann-msg') || {}).value || '';
     const fb  = document.getElementById('ann-feedback');
     if (!msg.trim()) {
@@ -56673,6 +56692,7 @@ function wireOwingReminderHandlers(owingStudents) {
   };
 
   window['annSendOwingReminders'] = async function() {
+    if (!canEditCurrentPage('announcements')) { toast('⛔ You have view-only access to Announcements'); return; }
     const template = (document.getElementById('ann-owe-msg') || {}).value || '';
     const fb = document.getElementById('ann-owe-feedback');
     if (!template.trim()) {
