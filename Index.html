@@ -7297,6 +7297,19 @@
         <select id="pr-run-term"><option>Term 1</option><option>Term 2</option><option>Term 3</option></select>
       </div>
       <div class="form-group"><label>Payment Date *</label><input type="date" id="pr-run-date"></div>
+      <div class="form-group"><label>Paid By *</label>
+        <select id="pr-run-mode" onchange="toggleBankAcctField('pr-run-mode','pr-run-bankacct-wrap','pr-run-bankacct-sel')">
+          <option value="Bank">🏦 Bank</option>
+          <option value="Cash">💵 Cash</option>
+          <option value="MoMo">📱 MoMo</option>
+        </select>
+      </div>
+      <div class="form-group" id="pr-run-bankacct-wrap"><label>Bank Account *</label>
+        <select id="pr-run-bankacct-sel"></select>
+      </div>
+      <div class="form-group" id="pr-run-cheque-wrap"><label>Cheque No.</label>
+        <input id="pr-run-cheque" placeholder="e.g. 001234 (blank = transfer)">
+      </div>
       <div class="form-group"><label>Approved By</label><input id="pr-run-approver" placeholder="e.g. Headmistress"></div>
       <div class="form-group full"><label>Notes / Remarks</label><input id="pr-run-notes" placeholder="e.g. Regular monthly payroll"></div>
       <div class="form-group full" style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:12px 16px;display:flex;align-items:center;gap:10px">
@@ -7990,7 +8003,7 @@
     <div id="mje-balance-check" style="margin:8px 20px 0;padding:10px 14px;background:var(--cream);border-radius:8px;font-size:12px"></div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('manual-journal-modal')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveManualJournal()">💾 Post Journal Entry</button>
+      <button class="btn btn-primary" id="mje-post-btn" onclick="saveManualJournal()">💾 Post Journal Entry</button>
     </div>
   </div>
 </div>
@@ -9050,6 +9063,9 @@
       </div>
       <div class="form-group" id="exp-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="exp-bankacct-sel"></select>
+      </div>
+      <div class="form-group" id="exp-cheque-wrap" style="display:none"><label>Cheque No.</label>
+        <input id="exp-cheque" placeholder="e.g. 001234 (leave blank for transfer)">
       </div>
       <div class="form-group full"><label>Notes</label><input id="exp-notes"></div>
     </div>
@@ -11224,17 +11240,30 @@ function drawGradingSetup() {
 function gscCategoryOptions() {
   return getGradeCategories().filter(c => !c.core);
 }
+function gscSetMode(mode) {
+  const comp = _gsDraft.classScoreComposition;
+  comp.mode = mode === 'weighted' ? 'weighted' : 'sum';
+  comp.sumRule = true;
+  const on = gscCategoryOptions().filter(c => comp.weights[c.key] > 0);
+  if (comp.mode === 'sum') on.forEach(c => { comp.weights[c.key] = 1; });
+  else if (on.length) { const share = Math.round((100 / on.length) * 10) / 10; on.forEach(c => { comp.weights[c.key] = share; }); }
+  drawGradingSetup();
+}
 function gscTotal(d) {
   const comp = d.classScoreComposition;
   return gscCategoryOptions().reduce((a, c) => a + (comp.weights[c.key] > 0 ? (Number(comp.weights[c.key]) || 0) : 0), 0);
 }
 function gscToggle(checked) {
   _gsDraft.classScoreComposition.enabled = checked;
+  _gsDraft.classScoreComposition.sumRule = true;
   drawGradingSetup();
 }
 function gscSetChecked(key, checked) {
   const comp = _gsDraft.classScoreComposition;
-  if (checked) {
+  comp.sumRule = true;
+  if (checked && comp.mode === 'sum') {
+    comp.weights[key] = 1;
+  } else if (checked) {
     if (!(comp.weights[key] > 0)) {
       // Suggest an even split across everything now ticked, as a starting point.
       const nowOn = gscCategoryOptions().filter(c => c.key === key || comp.weights[c.key] > 0);
@@ -11258,6 +11287,30 @@ function gscSetWeight(key, val) {
 function gscPanelHtml(d) {
   const comp = d.classScoreComposition;
   const cats = gscCategoryOptions();
+  if (comp.mode === 'sum') {
+    const on = cats.filter(c => comp.weights[c.key] > 0);
+    const outOf = on.reduce((a, c) => a + (c.max > 0 ? c.max : 100), 0);
+    const fits = Math.abs(outOf - d.classScoreMax) < 0.001;
+    const srows = cats.map(c => `<tr>
+      <td style="padding:6px 12px;color:var(--navy);font-weight:500">${esc(c.name)}</td>
+      <td style="text-align:center"><input type="checkbox" ${comp.weights[c.key] > 0 ? 'checked' : ''} ${comp.enabled ? '' : 'disabled'} onchange="gscSetChecked('${esc(c.key)}',this.checked)"></td>
+      <td style="text-align:center;color:var(--muted)">${c.max > 0 ? c.max : 100}</td>
+    </tr>`).join('') || `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:10px">No other assessment categories yet — add some in Settings → Assessment Categories first.</td></tr>`;
+    return `<div style="margin-bottom:18px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--cream2)">
+    <label style="display:flex;align-items:center;gap:8px;font-weight:700;color:var(--navy);cursor:pointer;margin-bottom:4px">
+      <input type="checkbox" ${comp.enabled ? 'checked' : ''} onchange="gscToggle(this.checked)"> 🧮 Class Score Composition
+    </label>
+    <div style="font-size:12.5px;color:var(--navy);margin:6px 0 4px"><b>Class Score = ${on.length ? on.map(c => esc(c.name)).join(' + ') : '(tick the parts below)'}</b></div>
+    <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">
+      The ticked assessments' marks are added together. A part that hasn't been entered yet counts as 0.
+      ${on.length ? (fits
+        ? `Their maximums add up to ${outOf}, the same as the Class Score maximum, so the Class Score is the plain total.`
+        : `Their maximums add up to ${outOf} but the Class Score maximum is ${d.classScoreMax}, so the total is scaled to fit (out of ${d.classScoreMax}). To use the plain total instead, set each part's maximum in Settings → Assessment Categories so they add up to ${d.classScoreMax} (e.g. 20 + 10 + 10 + 10).`) : ''}
+      <a href="#" onclick="gscSetMode('weighted');return false" style="color:var(--navy)">Use percentage weights instead</a>
+    </div>
+    <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Assessment</th><th style="text-align:center">Part of Class Score</th><th style="text-align:center">Marked out of</th></tr></thead><tbody>${srows}</tbody></table>
+  </div>`;
+  }
   const t = Math.round(gscTotal(d) * 100) / 100, ok = Math.abs(t - 100) < 0.01;
   const rows = cats.map(c => {
     const checked = comp.weights[c.key] > 0;
@@ -11276,7 +11329,8 @@ function gscPanelHtml(d) {
       Off (default): teachers type a Class Score directly, as before. On: Class Score is computed per subject from the ticked assessments below instead — e.g. Homework, Mid Term Exams and Classwork can combine to make up the whole Class Score, which still keeps its own share of the report card total (its Grading Setup split above, e.g. 50%). Percentages here must add up to 100. A student missing one of the ticked assessments still gets a Class Score — it's re-balanced over what's there.
     </div>
     <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Assessment</th><th style="text-align:center">Counts towards Class Score</th><th style="text-align:center">Share of Class Score</th></tr></thead><tbody>${rows}</tbody></table>
-    <div style="font-size:13px;margin-top:8px">${comp.enabled ? `<b>Total:</b> <span id="gsc-total" style="font-weight:700;color:${ok ? 'var(--green)' : 'var(--red)'}">${t}%</span>` : ''}</div>
+    <div style="font-size:13px;margin-top:8px">${comp.enabled ? `<b>Total:</b> <span id="gsc-total" style="font-weight:700;color:${ok ? 'var(--green)' : 'var(--red)'}">${t}%</span>` : ''}
+      <a href="#" onclick="gscSetMode('sum');return false" style="margin-left:12px;font-size:11.5px;color:var(--navy)">Add marks up instead (Mid Term + Homework + Classwork + Project Work)</a></div>
   </div>`;
 }
 
@@ -11320,9 +11374,10 @@ function gsSave() {
     const t = Math.round(gscTotal(d) * 100) / 100;
     const anyOn = gscCategoryOptions().some(c => d.classScoreComposition.weights[c.key] > 0);
     if (!anyOn) return bad('Class Score Composition is on but no assessment is ticked — tick at least one, or turn the composition off');
-    if (Math.abs(t - 100) > 0.01) return bad('Class Score Composition percentages must add up to 100 (currently ' + t + '%)');
+    if (d.classScoreComposition.mode !== 'sum' && Math.abs(t - 100) > 0.01) return bad('Class Score Composition percentages must add up to 100 (currently ' + t + '%)');
   }
   d.bands.sort((x, y) => y.min - x.min); d.remarks.sort((x, y) => y.min - x.min);
+  if (d.classScoreComposition) d.classScoreComposition.sumRule = true;
   db.gradingSetup = JSON.parse(JSON.stringify(d));
   saveDb();
   closeModal('grading-setup-modal');
@@ -11344,14 +11399,26 @@ function drawGradeCats() {
   const ov = document.getElementById('gradecats-modal');
   if (!ov) return;
   const cats = getGradeCategories();
+  // Class Score Composition (Grading Setup): show the Class Score formula on its row,
+  // and tag each assessment that is one of its parts.
+  const _gsNow = gradingSetup(), _comp = _gsNow.classScoreComposition;
+  const _isPart = c => _comp.enabled && !c.core && Number(_comp.weights[c.key]) > 0;
+  const _parts = cats.filter(_isPart);
+  const _formula = (_comp.enabled && _parts.length)
+    ? (_comp.mode === 'sum' ? _parts.map(c => esc(c.name)).join(' + ') : _parts.map(c => esc(c.name) + ' (' + _comp.weights[c.key] + '%)').join(', '))
+    : '';
+  const _csNote = c => (c.key === 'Class Score' && _formula)
+    ? `<div style="font-size:11px;font-weight:400;color:var(--muted);margin-top:3px">= ${_formula}${_comp.mode === 'sum' ? '' : ' (weighted)'} · worked out automatically</div>`
+    : (c.key === 'Class Score' ? `<div style="font-size:11px;font-weight:400;color:var(--muted);margin-top:3px">Typed in directly by teachers</div>` : '');
+  const _partBadge = c => _isPart(c) ? ` <span class="badge badge-partial" title="This assessment is added into Class Score">Part of Class Score</span>` : '';
   const rows = cats.map((c, i) => `<tr>
-      <td style="padding:8px 12px;font-weight:500;color:var(--navy)">${esc(c.name)} ${(!c.core && c.feedsReport) ? (c.weight > 0 ? `<span class="badge badge-paid" title="Share of the report card total">Report card · ${c.weight}%</span>` : `<span class="badge badge-partial" title="Ticked but no percentage set yet — it is ignored until you set one">Set a % below</span>`) : ''} ${c.core ? '<span class="badge badge-continuing" title="Feeds the report card total — always on for every class">Core</span>' : ''}</td>
-      <td style="padding:8px 10px;text-align:center">${c.core ? '<span style="color:var(--muted);font-size:11px">Grading Setup</span>' : 'out of ' + (c.max || 100)}</td>
+      <td style="padding:8px 12px;font-weight:500;color:var(--navy)">${esc(c.name)}${_partBadge(c)} ${(!c.core && c.feedsReport) ? (c.weight > 0 ? `<span class="badge badge-paid" title="Share of the report card total">Report card · ${c.weight}%</span>` : `<span class="badge badge-partial" title="Ticked but no percentage set yet — it is ignored until you set one">Set a % below</span>`) : ''} ${c.core ? '<span class="badge badge-continuing" title="Feeds the report card total — always on for every class">Core</span>' : ''}${_csNote(c)}</td>
+      <td style="padding:8px 10px;text-align:center">${c.key === 'Class Score' ? 'out of ' + _gsNow.classScoreMax : c.key === 'Final Exams' ? 'marked out of ' + examMarkedOutOf() : c.core ? '<span style="color:var(--muted);font-size:11px">Grading Setup</span>' : 'out of ' + (c.max || 100)}</td>
       <td style="padding:8px 8px;max-width:300px"><div style="display:flex;flex-wrap:wrap">${c.core ? '<span style="font-size:11px;color:var(--muted)">All classes</span>' : ((c.classes || []).map(x => `<span class="sub-class-chip">${esc(x)}</span>`).join('') || '<span style="color:var(--amber);font-size:11px">Not assigned to any class</span>')}</div></td>
       <td style="padding:8px 10px;white-space:nowrap;text-align:center">
         <button class="btn btn-sm btn-outline" ${i===0?'disabled':''} onclick="gradeCatMove(${i},-1)">↑</button>
         <button class="btn btn-sm btn-outline" ${i===cats.length-1?'disabled':''} onclick="gradeCatMove(${i},1)">↓</button>
-        ${c.core ? '' : `<button class="btn btn-sm btn-outline" onclick="gradeCatEdit(${i})">✏️ Edit</button>
+        ${c.core ? (c.key === 'Final Exams' ? `<button class="btn btn-sm btn-outline" onclick="gradeCatExamOutOf()" title="What teachers mark Final Exams out of">✏️ Marked out of</button>` : '') : `<button class="btn btn-sm btn-outline" onclick="gradeCatEdit(${i})">✏️ Edit</button>
         <button class="btn btn-sm btn-danger" onclick="gradeCatDelete(${i})">🗑️</button>`}
       </td></tr>`).join('');
   ov.innerHTML = `
@@ -11362,7 +11429,7 @@ function drawGradeCats() {
         The tabs teachers see on Grade Entry, set per class the same way subjects are assigned. Add your own (Quiz, Project, Test 1 …),
         choose which classes use it and what it is scored out of. use <b>Report Card Weighting</b> below to choose what percentage of the report card each category counts for —
         Final Exams, Class Score, Mid Term Exams, Classwork, Homework or any you add. Categories left unticked stay supplementary records. Order here is the tab order.
-        Prefer Class Score itself to be built up from Homework/Mid Term/Classwork instead of typed in directly? Use <b>Class Score Composition</b> in Grading Setup.</div>
+        ${_formula ? `<b>Class Score = ${_formula}</b> — it is worked out automatically from those tabs; change which parts count in Grading Setup → Class Score Composition.` : `Prefer Class Score itself to be built up from Mid Term/Homework/Classwork/Project Work instead of typed in directly? Use <b>Class Score Composition</b> in Grading Setup.`}</div>
       <div style="padding:12px 20px;overflow:auto">
         <table><thead><tr><th style="padding-left:12px">Category</th><th style="text-align:center">Scored</th><th>Used in</th><th style="text-align:center">Actions</th></tr></thead>
         <tbody>${rows}</tbody></table>
@@ -11379,15 +11446,47 @@ function drawGradeCats() {
 
 // ── Report Card Weighting panel ──
 let _rwDraft = {};
+// When Class Score Composition is on, every non-core category (Mid Term Exams, Homework,
+// Classwork, Project Work…) is a PART of Class Score here: you give each part its
+// percentage of the report card and Class Score's percentage is automatically their total.
+function rwComposed() { return gradingSetup().classScoreComposition.enabled; }
 function rwInit(cats) {
   const w = reportWeights();
+  const comp = w.gs.classScoreComposition;
   _rwDraft = {};
+  const r1 = x => Math.round(x * 10) / 10;
+  if (comp.enabled) {
+    const parts = cats.filter(c => !c.core && Number(comp.weights[c.key]) > 0);
+    // Turn the stored composition into each part's share of the report card
+    let shares = {};
+    if (comp.mode === 'sum') {
+      const outOf = parts.reduce((a, c) => a + (c.max > 0 ? c.max : 100), 0) || 1;
+      parts.forEach(c => { shares[c.key] = r1((c.max > 0 ? c.max : 100) / outOf * w.classPct); });
+    } else {
+      const tw = parts.reduce((a, c) => a + (Number(comp.weights[c.key]) || 0), 0) || 1;
+      parts.forEach(c => { shares[c.key] = r1((Number(comp.weights[c.key]) || 0) / tw * w.classPct); });
+    }
+    cats.forEach(c => {
+      if (c.core) _rwDraft[c.key] = { feeds: true, weight: r1(c.key === 'Class Score' ? w.classPct : w.examPct) };
+      else _rwDraft[c.key] = { feeds: shares[c.key] > 0, weight: shares[c.key] || 0, part: true };
+    });
+    rwSyncClassScore();
+    return;
+  }
   cats.forEach(c => {
-    if (c.core) _rwDraft[c.key] = { feeds: true, weight: Math.round((c.key === 'Class Score' ? w.classPct : w.examPct) * 10) / 10 };
+    if (c.core) _rwDraft[c.key] = { feeds: true, weight: r1(c.key === 'Class Score' ? w.classPct : w.examPct) };
     else _rwDraft[c.key] = { feeds: !!c.feedsReport, weight: c.feedsReport ? (c.weight || 0) : 0 };
   });
 }
-function rwTotal() { return Object.values(_rwDraft).reduce((a, d) => a + (d.feeds ? (Number(d.weight) || 0) : 0), 0); }
+// Class Score % = total of its parts' percentages
+function rwSyncClassScore() {
+  if (!_rwDraft['Class Score'] || !Object.values(_rwDraft).some(d => d.part)) return;
+  const sum = Object.values(_rwDraft).reduce((a, d) => a + (d.part && d.feeds ? (Number(d.weight) || 0) : 0), 0);
+  _rwDraft['Class Score'].weight = Math.round(sum * 100) / 100;
+  const el = document.getElementById('rw-w-Class_Score');
+  if (el) el.value = _rwDraft['Class Score'].weight;
+}
+function rwTotal() { return Object.values(_rwDraft).reduce((a, d) => a + (d.feeds && !d.part ? (Number(d.weight) || 0) : 0), 0); }
 function rwUpdateTotal() {
   const t = Math.round(rwTotal() * 100) / 100, ok = Math.abs(t - 100) < 0.01;
   const el = document.getElementById('rw-total');
@@ -11402,10 +11501,42 @@ function rwSet(key, field, val) {
     const inp = document.getElementById('rw-w-' + key.replace(/[^a-zA-Z0-9]/g, '_'));
     if (inp) inp.disabled = !val;
   } else _rwDraft[key].weight = Number(val) || 0;
+  rwSyncClassScore();
   rwUpdateTotal();
 }
 function rwPanelHtml(cats) {
   rwInit(cats);
+  if (rwComposed()) {
+    const idOf = k => 'rw-w-' + k.replace(/[^a-zA-Z0-9]/g, '_');
+    const inpStyle = 'width:80px;text-align:right;padding:5px 7px;border:1px solid var(--border);border-radius:6px';
+    const coreRow = c => {
+      const d = _rwDraft[c.key], auto = c.key === 'Class Score';
+      return `<tr${auto ? ' style="background:var(--cream)"' : ''}>
+        <td style="padding:6px 12px;color:var(--navy);font-weight:700">${esc(c.name)} <span class="badge badge-continuing">Core</span>${auto ? '<div style="font-size:11px;font-weight:400;color:var(--muted)">= total of the parts below (automatic)</div>' : ''}</td>
+        <td style="text-align:center"><input type="checkbox" checked disabled></td>
+        <td style="text-align:center"><input type="number" id="${idOf(c.key)}" min="0" max="100" step="0.5" value="${d.weight}" ${auto ? 'readonly tabindex="-1" style="' + inpStyle + ';background:var(--cream2);font-weight:700"' : 'style="' + inpStyle + '"'} ${auto ? '' : `oninput="rwSet('${esc(c.key)}','weight',this.value)"`}> %</td>
+      </tr>`;
+    };
+    const partRow = c => {
+      const d = _rwDraft[c.key];
+      return `<tr>
+        <td style="padding:6px 12px 6px 30px;color:var(--navy);font-weight:500">↳ ${esc(c.name)} <span style="font-size:10.5px;color:var(--muted)">(part of Class Score)</span></td>
+        <td style="text-align:center"><input type="checkbox" ${d.feeds ? 'checked' : ''} onchange="rwSet('${esc(c.key)}','feeds',this.checked)"></td>
+        <td style="text-align:center"><input type="number" id="${idOf(c.key)}" min="0" max="100" step="0.5" value="${d.weight}" ${d.feeds ? '' : 'disabled'} oninput="rwSet('${esc(c.key)}','weight',this.value)" style="${inpStyle}"> %</td>
+      </tr>`;
+    };
+    const exam = cats.filter(c => c.core && c.key !== 'Class Score'), cs = cats.filter(c => c.key === 'Class Score'), parts = cats.filter(c => !c.core);
+    return `<div style="margin-top:18px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--cream2)">
+    <div style="font-weight:700;color:var(--navy);margin-bottom:4px">⚖️ Report Card Weighting</div>
+    <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">Set Final Exams' percentage and a percentage for each part of Class Score (Mid Term Exams, Homework, Classwork, Project Work…). Class Score's percentage is worked out automatically as the total of its parts. Final Exams + Class Score must add up to 100%.</div>
+    <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Category</th><th style="text-align:center">Counts</th><th style="text-align:center">Percentage of report card</th></tr></thead>
+    <tbody>${exam.map(coreRow).join('')}${cs.map(coreRow).join('')}${parts.map(partRow).join('')}</tbody></table>
+    <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap">
+      <div style="font-size:13px"><b>Total:</b> <span id="rw-total" style="font-weight:700"></span> <span id="rw-hint" style="font-size:11.5px;color:var(--muted);margin-left:6px"></span></div>
+      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="rwSave()">💾 Save weighting</button>
+    </div>
+  </div>`;
+  }
   const rows = cats.map(c => {
     const d = _rwDraft[c.key], id = 'rw-w-' + c.key.replace(/[^a-zA-Z0-9]/g, '_');
     return `<tr>
@@ -11425,9 +11556,33 @@ function rwPanelHtml(cats) {
   </div>`;
 }
 function rwSave() {
+  rwSyncClassScore();
   const t = Math.round(rwTotal() * 100) / 100;
   if (Math.abs(t - 100) > 0.01) { toast('⚠ The percentages must add up to 100 (currently ' + t + '%)'); return; }
   const cats = getGradeCategories();
+  if (rwComposed()) {
+    const parts = cats.filter(c => !c.core && _rwDraft[c.key] && _rwDraft[c.key].feeds);
+    for (const c of parts) if (!(_rwDraft[c.key].weight > 0)) { toast('⚠ Enter a percentage for ' + c.name + ' or untick it'); return; }
+    if (!parts.length) { toast('⚠ Tick at least one part of Class Score (e.g. Mid Term Exams)'); return; }
+    const csPct = _rwDraft['Class Score'].weight;
+    if (!(_rwDraft['Final Exams'] && _rwDraft['Final Exams'].weight > 0)) { toast('⚠ Final Exams needs a percentage above 0'); return; }
+    cats.forEach(c => {
+      const d = _rwDraft[c.key]; if (!d) return;
+      if (c.core) c.weight = d.weight;
+      else { c.feedsReport = false; c.weight = 0; } // parts count through Class Score only — never twice
+    });
+    // Class Score Composition: each part's share of Class Score = its % ÷ Class Score %
+    const weights = {};
+    parts.forEach(c => { weights[c.key] = Math.round(_rwDraft[c.key].weight / csPct * 1000) / 10; });
+    const _tw = Object.values(weights).reduce((a, v) => a + v, 0), _last = parts[parts.length - 1].key;
+    weights[_last] = Math.round((weights[_last] + 100 - _tw) * 10) / 10; // shares add up to exactly 100
+    const gsNow = db.gradingSetup && typeof db.gradingSetup === 'object' ? db.gradingSetup : JSON.parse(JSON.stringify(GRADING_DEFAULT));
+    gsNow.classScoreComposition = { enabled: true, mode: 'weighted', sumRule: true, weights };
+    db.gradingSetup = gsNow;
+    saveDb(); drawGradeCats(); _gcRefresh();
+    toast('✅ Report card weighting saved — Class Score is ' + csPct + '% (' + parts.map(c => c.name + ' ' + _rwDraft[c.key].weight + '%').join(' + ') + ')');
+    return;
+  }
   for (const c of cats) {
     const d = _rwDraft[c.key]; if (!d) continue;
     if (c.core) { if (!(d.weight > 0)) { toast('⚠ ' + c.name + ' needs a percentage above 0'); return; } }
@@ -11451,16 +11606,62 @@ function gradeCatMove(i, dir) {
   saveDb(); drawGradeCats(); _gcRefresh();
 }
 
+function geWorthText(raw, max, pct) {
+  if (raw === '' || raw === null || raw === undefined || isNaN(Number(raw)) || !(max > 0)) return '';
+  if (Number(raw) > max) return '⚠ above ' + max + ' — check "marked out of"';
+  return '= ' + _r1(Math.max(0, Number(raw)) / max * pct) + ' / ' + _r1(pct) + '%';
+}
+function geRefreshWorth(inp) {
+  if (!inp || !inp.dataset || inp.dataset.worthPct === undefined) return;
+  const box = inp.parentElement && inp.parentElement.querySelector('.ge-worth');
+  if (box) {
+    const t = geWorthText(inp.value, Number(inp.max) || 100, Number(inp.dataset.worthPct));
+    box.textContent = t;
+    box.style.color = t.charAt(0) === '⚠' ? 'var(--red)' : 'var(--muted)';
+  }
+}
+
+function gradeCatExamOutOf() {
+  const cur = examMarkedOutOf();
+  const v = prompt('What do teachers mark Final Exams out of in the classroom?\n(e.g. 100 — a mark of 75 is then converted to its share of the report card automatically)', cur);
+  if (v === null) return;
+  const n = Number(v);
+  if (!(n > 0)) { toast('⚠ Enter a number above 0'); return; }
+  const fe = getGradeCategories().find(c => c.core && c.key === 'Final Exams');
+  if (!fe) return;
+  fe.markedOutOf = n;
+  reconvertExamScores((cls, term, sub, g) => !markedOutOfOverride(cls, term, 'Final Exams', sub));
+  saveDb(); drawGradeCats(); _gcRefresh();
+  toast('✅ Final Exams are now entered out of ' + n);
+}
+
 function gradeCatDelete(i) {
   const arr = getGradeCategories();
-  if (!confirm('Remove "' + arr[i].name + '" from every class? Scores already entered are kept in storage but will no longer show.')) return;
+  const c = arr[i];
+  if (!c) return;
+  if (c.core) { toast('⚠ ' + c.name + ' is a core category used by every report card and can\'t be deleted', 'error'); return; }
+  const comp = gradingSetup().classScoreComposition;
+  const isPart = comp.enabled && Number(comp.weights[c.key]) > 0;
+  if (!confirm('Delete "' + c.name + '" from every class?' + (isPart ? '\n\nIt is a part of Class Score — it will be taken out of the Class Score calculation too.' : '') + '\n\nScores already entered are kept in storage but will no longer show or count.')) return;
   arr.splice(i, 1);
+  if (isPart && db.gradingSetup && db.gradingSetup.classScoreComposition && db.gradingSetup.classScoreComposition.weights) {
+    // Take it out of Class Score; the remaining parts share Class Score between them
+    const cw = db.gradingSetup.classScoreComposition.weights;
+    delete cw[c.key];
+    const left = Object.keys(cw).filter(k => Number(cw[k]) > 0);
+    if (db.gradingSetup.classScoreComposition.mode === 'weighted' && left.length) {
+      const tw = left.reduce((a, k) => a + Number(cw[k]), 0);
+      left.forEach(k => { cw[k] = Math.round(Number(cw[k]) / tw * 1000) / 10; });
+      const diff = 100 - left.reduce((a, k) => a + cw[k], 0);
+      cw[left[left.length - 1]] = Math.round((cw[left[left.length - 1]] + diff) * 10) / 10;
+    }
+  }
   saveDb(); drawGradeCats(); _gcRefresh();
-  toast('🗑️ Category removed');
+  toast('🗑️ ' + c.name + ' deleted' + (isPart ? ' and removed from Class Score' : ''));
 }
 
 function gradeCatReset() {
-  if (!confirm('Reset to the five default categories (Final Exams, Mid Term Exams, Classwork, Class Score, Homework) for all classes? Custom categories and the Report Card Weighting are cleared; scores already entered are kept.')) return;
+  if (!confirm('Reset to the six default categories (Final Exams, Mid Term Exams, Classwork, Class Score, Homework, Project Work) for all classes? Custom categories and the Report Card Weighting are cleared; scores already entered are kept.')) return;
   db.gradeCategories = seedGradeCategories();
   saveDb(); drawGradeCats(); _gcRefresh();
   toast('↺ Categories reset');
@@ -11484,7 +11685,8 @@ function gradeCatEdit(idx) {
         <button class="modal-close" onclick="document.getElementById('gradecat-edit-modal').remove()">✕</button></div>
       <div style="padding:16px 20px">
         <div class="form-group"><label>Category name *</label><input type="text" id="gc-edit-name" value="${editing ? esc(editing.name) : ''}" placeholder="e.g. Quiz 1, Project, Oral Test" maxlength="40"></div>
-        <div class="form-group"><label>Scored out of *</label><input type="number" id="gc-edit-max" min="1" value="${editing ? (editing.max || 100) : 100}" style="width:120px"></div>
+        <div class="form-group"><label>Marked out of in the classroom *</label><input type="number" id="gc-edit-max" min="1" value="${editing ? (editing.max || 100) : 100}" style="width:120px">
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">The total the teacher marks the paper out of (usually <b>100</b>) — <b>not</b> the percentage. The percentage it is worth (e.g. 20%) is set under Report Card Weighting, and the mark is converted automatically.</div></div>
         <div style="font-size:11.5px;color:var(--muted);background:var(--cream2);border-radius:8px;padding:9px 12px;line-height:1.5">To make this category count towards the report card, set its percentage under <b>Report Card Weighting</b> in the Assessment Categories window.</div>
         </div>
         <div class="form-group"><label>Used in</label>
@@ -12281,6 +12483,142 @@ function sanitizeUndefined(value) {
   return out;
 }
 
+// ══════════════ SAFE MULTI-USER SAVE: THREE-WAY MERGE ══════════════
+// Why data used to go missing: saveDb() wrote whole sections (all grades, all fee
+// transactions, all students…) and the last device to save replaced everyone
+// else's work in that section. Live updates that arrived while this device was
+// saving were also ignored, so its next save sent an out-of-date copy back up.
+// Now every save works out exactly what THIS device changed (local vs. the last
+// server copy it saw = "base") and applies only those changes on top of what the
+// server holds right now, inside a Firebase transaction (retried automatically
+// if someone else writes at the same moment). Incoming updates are merged the
+// same way into any unsent local changes instead of replacing them.
+function _mIsEmpty(x) {
+  return x === undefined || x === null || (Array.isArray(x) && x.length === 0) ||
+    (typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === 0);
+}
+function _mIsObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
+// Firebase hands arrays back as index-keyed objects when they have gaps.
+function _mIsIndexObj(x) { return _mIsObj(x) && Object.keys(x).length > 0 && Object.keys(x).every(k => /^\d+$/.test(k)); }
+function _mToArr(x) {
+  if (Array.isArray(x)) return x.filter(v => v !== null && v !== undefined);
+  if (_mIsIndexObj(x)) return Object.keys(x).sort((a, b) => a - b).map(k => x[k]).filter(v => v !== null && v !== undefined);
+  return [];
+}
+// Order-independent deep equality that treats Firebase's storage quirks
+// (missing = null = empty, arrays stored as objects) as equal.
+function _mEq(a, b) {
+  if (a === b) return true;
+  if (_mIsEmpty(a) && _mIsEmpty(b)) return true;
+  if (_mIsEmpty(a) || _mIsEmpty(b)) return false;
+  const aArr = Array.isArray(a) || _mIsIndexObj(a), bArr = Array.isArray(b) || _mIsIndexObj(b);
+  if (aArr && bArr) {
+    const x = _mToArr(a), y = _mToArr(b);
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (!_mEq(x[i], y[i])) return false;
+    return true;
+  }
+  if (typeof a !== 'object' || typeof b !== 'object') {
+    // 5 and "5" from older saves are the same value
+    return (typeof a === 'number' || typeof b === 'number') && String(a) === String(b);
+  }
+  if (aArr !== bArr) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) if (!_mEq(a[k], b[k])) return false;
+  return true;
+}
+function _mHasIds(arr) {
+  return arr.length > 0 && arr.every(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null && x.id !== '');
+}
+let _mergeReassigned = []; // records whose id clashed with another user's new record
+function _mergeArray(b, l, s) {
+  const ba = _mToArr(b), la = _mToArr(l), sa = _mToArr(s);
+  if ((_mHasIds(la) || la.length === 0) && (_mHasIds(sa) || sa.length === 0) && (_mHasIds(ba) || ba.length === 0) && (la.length || sa.length)) {
+    const map = arr => { const m = new Map(); arr.forEach(x => m.set(String(x.id), x)); return m; };
+    const bm = map(ba), lm = map(la), sm = map(sa);
+    const out = [], seen = new Set(), clashes = [];
+    sa.forEach(sx => {
+      const id = String(sx.id); seen.add(id);
+      const bx = bm.get(id), lx = lm.get(id);
+      if (!bm.has(id) && lm.has(id) && !_mEq(lx, sx)) { out.push(sx); clashes.push(lx); return; } // two users created the same id
+      const r = _merge3(bx, lx, sx);
+      if (r !== undefined && r !== null) out.push(r);
+    });
+    la.forEach(lx => {
+      const id = String(lx.id);
+      if (seen.has(id)) return;
+      if (bm.has(id)) { const r = _merge3(bm.get(id), lx, undefined); if (r !== undefined && r !== null) out.push(r); } // server deleted; keep only if we edited it
+      else out.push(lx); // new on this device
+    });
+    if (clashes.length) {
+      const numeric = out.every(x => !isNaN(Number(x.id)));
+      clashes.forEach(lx => {
+        const newId = numeric ? Math.max(0, ...out.map(x => Number(x.id) || 0)) + 1 : String(lx.id) + '-' + Date.now().toString(36);
+        _mergeReassigned.push({ from: lx.id, to: newId });
+        out.push(Object.assign({}, lx, { id: typeof lx.id === 'number' ? Number(newId) : newId }));
+      });
+    }
+    return out;
+  }
+  // Arrays without ids (lists of names, codes…): keep local order, add what the
+  // server added, drop what the server removed.
+  const out = la.slice();
+  sa.forEach(sx => { if (!ba.some(bx => _mEq(bx, sx)) && !out.some(ox => _mEq(ox, sx))) out.push(sx); });
+  ba.forEach(bx => {
+    if (!sa.some(sx => _mEq(sx, bx))) { const i = out.findIndex(ox => _mEq(ox, bx)); if (i >= 0) out.splice(i, 1); }
+  });
+  return out;
+}
+// base = last server copy this device saw, local = this device now, server = server now.
+function _merge3(b, l, s) {
+  if (_mEq(l, b)) return s;        // nothing changed here → take the server's version
+  if (_mEq(s, b)) return l;        // nobody else changed it → ours
+  if (_mEq(l, s)) return l;        // both made the same change
+  if (l === undefined || l === null) return s; // we deleted, they edited → keep their edit (never lose data)
+  if (s === undefined || s === null) return l; // they deleted, we edited → keep our edit
+  const lArr = Array.isArray(l) || _mIsIndexObj(l), sArr = Array.isArray(s) || _mIsIndexObj(s);
+  if (lArr && sArr) return _mergeArray(b, l, s);
+  if (_mIsObj(l) && _mIsObj(s) && !lArr && !sArr) {
+    const bo = _mIsObj(b) ? b : {};
+    const out = {};
+    new Set([...Object.keys(bo), ...Object.keys(l), ...Object.keys(s)]).forEach(k => {
+      const r = _merge3(bo[k], l[k], s[k]);
+      if (r !== undefined && r !== null) out[k] = r;
+    });
+    return out;
+  }
+  return l; // the same single value changed on both devices → the latest save wins
+}
+function _isCounterKey(k) { return /^next[A-Za-z]*Id$/.test(k); }
+/** Merge one top-level section. Counters (nextTxId…) always take the highest value so ids never repeat. */
+function mergeDbKey(key, base, local, server) {
+  if (_isCounterKey(key)) {
+    const nums = [local, server].map(Number).filter(n => !isNaN(n));
+    return nums.length ? Math.max(...nums) : local;
+  }
+  return _merge3(base, local, server);
+}
+// Keep id counters ahead of every id actually in use (guards against two users
+// creating records at the same moment on different devices).
+const DB_ID_COUNTERS = {
+  txHistory: 'nextTxId', revenue: 'nextRevId', expenses: 'nextExpId', pettyCash: 'nextPcId',
+  journalEntries: 'nextJournalId', assets: 'nextAssetId', bankLedger: 'nextBankId',
+  shopItems: 'nextShopItemId', shopTransactions: 'nextShopTxId', departments: 'nextDeptId',
+  houses: 'nextHouseId', appraisals: 'nextAppraisalId', trainings: 'nextTrainingId',
+  staffLeave: 'nextLeaveId', skillSubmissions: 'nextSkillSubId', promotionLists: 'nextPromotionListId',
+  pendingSmsQueue: 'nextSmsQueueId', groupSubAccounts: 'nextGroupSubId', groupTransactions: 'nextGroupTxId',
+  complianceItems: 'nextComplianceId', statutoryFilings: 'nextFilingId', pendingJournalEntries: 'nextPendingJeId'
+};
+function bumpIdCounters() {
+  Object.keys(DB_ID_COUNTERS).forEach(arrKey => {
+    const cKey = DB_ID_COUNTERS[arrKey];
+    const arr = _mToArr(db[arrKey]);
+    if (!arr.length || db[cKey] === undefined) return;
+    const maxId = Math.max(0, ...arr.map(x => Number(x && x.id)).filter(n => !isNaN(n)));
+    if (maxId && Number(db[cKey]) <= maxId) db[cKey] = maxId + 1;
+  });
+}
+
 function saveDb(bypassLock) {
   if (db.yearLocked && !bypassLock) {
     toast(`🔒 ${ACTIVE_YEAR.replace('_','/')} is locked — no changes can be saved. Ask an admin to unlock it first.`, 'error');
@@ -12335,7 +12673,12 @@ function saveDb(bypassLock) {
       return;
     }
     serialized[key] = json;
-    if (json !== _lastSavedSnapshot[key]) changedKeys.push(key);
+    if (json !== _lastSavedSnapshot[key]) {
+      // Same content in a different key order (as Firebase returns it) is not a change
+      let same = false;
+      try { same = _lastSavedSnapshot[key] !== undefined && _mEq(JSON.parse(_lastSavedSnapshot[key]), db[key]); } catch (e) {}
+      if (same) _lastSavedSnapshot[key] = json; else changedKeys.push(key);
+    }
   });
 
   if (changedKeys.length === 0) {
@@ -12369,12 +12712,53 @@ function saveDb(bypassLock) {
   // toast, no rollback, nothing but a console error the user never sees.
   // Sanitizing right before the write closes off that entire failure class
   // for every feature, present and future, not just the one that surfaced it.
-  const updates = {};
-  changedKeys.forEach(key => { updates[`${FB_PATH}/${key}`] = sanitizeUndefined(db[key]); });
+  // Each changed section is merged into what the server holds right now (see
+  // mergeDbKey above), inside a transaction, so nobody else's work is overwritten.
+  const _sent = {}, _merged = {};
+  changedKeys.forEach(key => {
+    _sent[key] = JSON.parse(serialized[key] === undefined ? 'null' : serialized[key]);
+  });
+  _mergeReassigned = [];
+  const _txOne = key => {
+    const base = (_lastSavedSnapshot[key] === undefined) ? undefined : JSON.parse(_lastSavedSnapshot[key]);
+    return fbDb.ref(FB_PATH + '/' + key).transaction(current => {
+      const cur = (current === null) ? undefined : current;
+      const m = mergeDbKey(key, base, _sent[key], cur);
+      _merged[key] = (m === undefined) ? null : m;
+      return sanitizeUndefined(_merged[key]);
+    }, undefined, false).then(res => {
+      if (!res || !res.committed) throw new Error('Save of ' + key + ' was not committed');
+      return res;
+    });
+  };
 
-  return fbDb.ref().update(updates)
+  return Promise.all(changedKeys.map(_txOne))
     .then(() => {
-      changedKeys.forEach(key => { _lastSavedSnapshot[key] = serialized[key]; _pendingKeys.delete(key); });
+      let _gotOthers = false;
+      changedKeys.forEach(key => {
+        const merged = _merged[key];
+        const nowJson = (() => { try { return JSON.stringify(db[key]); } catch (e) { return null; } })();
+        if (nowJson === serialized[key]) {
+          // No further edits on this device while saving: adopt the merged result
+          if (!_mEq(merged, _sent[key])) _gotOthers = true;
+          db[key] = (merged === null && Array.isArray(_sent[key])) ? [] : merged;
+        } else {
+          // The user kept typing while we saved: keep those newer edits on top
+          db[key] = mergeDbKey(key, _sent[key], db[key], merged);
+          if (_mEq(db[key], merged)) db[key] = (merged === null && Array.isArray(_sent[key])) ? [] : merged;
+          else _pendingKeys.add(key);
+        }
+        _lastSavedSnapshot[key] = JSON.stringify(merged === null ? undefined : merged);
+        if (JSON.stringify(db[key]) === _lastSavedSnapshot[key]) _pendingKeys.delete(key);
+      });
+      if (_mergeReassigned.length) {
+        console.warn('[save-merge] new records re-numbered to avoid clashing with another user', _mergeReassigned);
+        bumpIdCounters();
+      }
+      if (_gotOthers || _pendingKeys.size) {
+        // Another user's changes were combined in, or more edits are waiting — push/refresh once more
+        setTimeout(() => { try { if (_pendingKeys.size || _mergeReassigned.length) saveDb(true); } catch (e) {} }, 300);
+      }
       window._lastCloudSaveAt = Date.now(); _saveRetryCount = 0; clearTimeout(_saveRetryTimer);
       mirrorSaveSoon();
       try { window._liveAnalyticsAt = Date.now(); } catch (e) {}
@@ -12548,7 +12932,9 @@ function mirrorSaveNow() {
   try {
     const snap = {};
     Object.keys(db).forEach(k => { if (k !== 'usageLog') snap[k] = db[k]; });
-    const payload = JSON.parse(JSON.stringify({ at: new Date().toISOString(), year: ACTIVE_YEAR, db: snap, pending: Array.from(_pendingKeys) }));
+    const base = {};
+    Array.from(_pendingKeys).forEach(k => { if (_lastSavedSnapshot && _lastSavedSnapshot[k] !== undefined) base[k] = _lastSavedSnapshot[k]; });
+    const payload = JSON.parse(JSON.stringify({ at: new Date().toISOString(), year: ACTIVE_YEAR, db: snap, pending: Array.from(_pendingKeys), base: base }));
     mirrorPut(mirrorKey(), payload).catch(e => console.warn('mirror save failed', e));
   } catch (e) { console.warn('mirrorSaveNow', e); }
 }
@@ -12602,9 +12988,13 @@ function dbOfferPendingUpload() {
     const keys = (pl && pl.year === ACTIVE_YEAR && pl.db && Array.isArray(pl.pending)) ? pl.pending.filter(k => k in pl.db && !FB_LOCKED_KEYS.includes(k)) : [];
     if (!keys.length) { _pendingKeys.clear(); window._mirrorWriteOk = true; mirrorSaveNow(); return; }
     const when = pl.at ? new Date(pl.at).toLocaleString() : 'earlier';
-    const ok = confirm('Changes made on this device (' + when + ') never reached the server.\n\nSections affected: ' + keys.slice(0, 8).join(', ') + (keys.length > 8 ? '…' : '') + '\n\nOK = upload them now (replaces the server\'s version of those sections — anyone who edited the same sections meanwhile will be overwritten).\nCancel = discard them and keep the server\'s data.');
+    const ok = confirm('Changes made on this device (' + when + ') never reached the server.\n\nSections affected: ' + keys.slice(0, 8).join(', ') + (keys.length > 8 ? '…' : '') + '\n\nOK = upload them now (they are combined with the server\'s data — other users\' changes are kept).\nCancel = discard them and keep the server\'s data.');
     if (ok) {
-      keys.forEach(k => { db[k] = JSON.parse(JSON.stringify(pl.db[k])); });
+      keys.forEach(k => {
+        db[k] = JSON.parse(JSON.stringify(pl.db[k]));
+        // With the base we know exactly what this device changed; without it (older copies) the two are combined.
+        if (_lastSavedSnapshot) _lastSavedSnapshot[k] = (pl.base && pl.base[k] !== undefined) ? pl.base[k] : undefined;
+      });
       _pendingKeys = new Set(keys);
       window._mirrorWriteOk = true;
       Promise.resolve(saveDb(true)).then(() => { toast('☁ Uploaded the changes saved on this device', 'success'); try { const pg = document.querySelector('.page.active'); if (pg && typeof navigate === 'function') navigate(pg.id.replace('page-', '')); } catch (e) {} }).catch(() => toast('⚠ Upload failed — your changes are still kept on this device', 'error'));
@@ -12627,12 +13017,20 @@ function initDb(callback) {
   }
   dbLoadWatchdogStart();
   fbDb.ref(FB_PATH).on('value', snap => {
-    // While a local save is in-flight, Firebase may echo back old server data
-    // (especially when a write is rejected by security rules). Bail out here to
-    // prevent that stale data from overwriting our pending local changes.
-    if (_isSaving) return;
-
+    // Incoming data is never thrown away any more (it used to be ignored while this
+    // device was saving, so the next save sent an out-of-date copy back up and wiped
+    // other users' work). Instead, any changes on this device that the server hasn't
+    // confirmed yet are remembered here and merged back on top after the load below.
     const data = snap.val();
+    const _unsent = {};
+    if (window._dbLoaded && _lastSavedSnapshot && data) {
+      Object.keys(db).forEach(k => {
+        if (k === 'usageLog' || FB_LOCKED_KEYS.includes(k)) return;
+        let j; try { j = JSON.stringify(db[k]); } catch (e) { return; }
+        if (j === undefined || j === _lastSavedSnapshot[k]) return;
+        _unsent[k] = { base: _lastSavedSnapshot[k] === undefined ? undefined : JSON.parse(_lastSavedSnapshot[k]), local: JSON.parse(j) };
+      });
+    }
     // The server has answered: this is the real data (or a confirmed-empty year).
     clearTimeout(_dbWatchdog);
     window._dbLoaded = true; window._dbMirrorMode = false;
@@ -12853,6 +13251,16 @@ function initDb(callback) {
     // switching academic year, saveDb() needs an accurate "what does Firebase
     // actually have right now" snapshot to diff future saves against.
     refreshSaveSnapshot();
+    // Put this device's unsent changes back on top of the fresh server data, then send them.
+    const _unsentKeys = Object.keys(_unsent);
+    if (_unsentKeys.length) {
+      _unsentKeys.forEach(k => {
+        const m = mergeDbKey(k, _unsent[k].base, _unsent[k].local, db[k]);
+        db[k] = (m === undefined || m === null) ? (Array.isArray(_unsent[k].local) ? [] : m) : m;
+      });
+      try { ensureDbShape(); } catch (e) {}
+      if (!db.yearLocked) setTimeout(() => { try { saveDb(); } catch (e) { console.warn('resave after merge', e); } }, 200);
+    }
     setTimeout(dbOfferPendingUpload, 400); // after the screen has rendered
 
     if (!callback._called) {
@@ -20007,7 +20415,7 @@ function renderExpenses() {
           : '');
     return `<tr ${isPending ? 'style="opacity:0.7;background:var(--amber-light)"' : ''}>
       <td style="color:var(--muted)">${i+1}</td>
-      <td>${dateCell}</td><td>${esc(r.desc)}${isPending && canApprove ? ' <span class="badge" style="background:var(--amber-light);color:var(--amber);font-size:9px">⏳ Pending</span>' : ''}</td><td>${esc(r.ref||'—')}</td>
+      <td>${dateCell}</td><td>${esc(r.desc)}${isPending && canApprove ? ' <span class="badge" style="background:var(--amber-light);color:var(--amber);font-size:9px">⏳ Pending</span>' : ''}</td><td>${esc(chequeRefText(r)||'—')}</td>
       <td>${r.term}</td><td>${esc(r.cat)}</td>
       <td>${modeSelect}</td>
       <td style="font-weight:500;color:var(--red)">GHS ${fmt(r.amount)}</td>
@@ -20073,6 +20481,7 @@ function openExpenseModal(id) {
   document.getElementById('exp-mode-sel').value = rec ? (rec.mode || 'Cash') : 'Cash';
   toggleBankAcctField('exp-mode-sel','exp-bankacct-wrap','exp-bankacct-sel');
   if (rec && rec.mode === 'Bank' && rec.bankAccountId) document.getElementById('exp-bankacct-sel').value = rec.bankAccountId;
+  document.getElementById('exp-cheque').value = rec ? (rec.chequeNo || '') : '';
   document.getElementById('exp-desc').value = rec ? rec.desc : '';
   document.getElementById('exp-ref').value = rec ? (rec.ref || '') : '';
   document.getElementById('exp-term-sel').value = rec ? rec.term : TERMS[0];
@@ -20089,6 +20498,7 @@ function saveExpense() {
   const cat  = document.getElementById('exp-cat-sel').value;
   const mode = document.getElementById('exp-mode-sel').value;
   const bankAccountId = mode === 'Bank' ? document.getElementById('exp-bankacct-sel').value : null;
+  const chequeNo = mode === 'Bank' ? (document.getElementById('exp-cheque').value || '').trim() : '';
   const date = document.getElementById('exp-date').value;
   if (_editingExpenseId) {
     const rec = (db.expenses || []).find(r => r.id === _editingExpenseId);
@@ -20101,14 +20511,14 @@ function saveExpense() {
     Object.assign(rec, {
       date, desc, ref: document.getElementById('exp-ref').value,
       term: document.getElementById('exp-term-sel').value,
-      cat, mode, bankAccountId,
+      cat, mode, bankAccountId, chequeNo,
       amount, notes: document.getElementById('exp-notes').value,
       editedBy: currentUser.username, editedAt: today()
     });
     if (wasPosted) {
       removeJournalEntriesFor('expense', rec.id);
       const expAcct = findAccountByCategory(cat, 'Expense');
-      postJournalEntry(date, 'Expense: ' + desc, [
+      postJournalEntry(date, 'Expense: ' + desc + (chequeNo ? ' (Chq ' + chequeNo + ')' : ''), [
         { account: expAcct ? expAcct.code : '5300', debit: amount, credit: 0 },
         { account: cashAccountForMode(mode), debit: 0, credit: amount }
       ], 'expense', rec.id);
@@ -20127,14 +20537,14 @@ function saveExpense() {
     id: newId,
     date, desc, ref: document.getElementById('exp-ref').value,
     term: document.getElementById('exp-term-sel').value,
-    cat, mode, bankAccountId,
+    cat, mode, bankAccountId, chequeNo,
     amount, notes: document.getElementById('exp-notes').value,
     status: isPending ? 'pending' : 'approved',
     submittedBy: currentUser.username
   });
   if (!isPending) {
     const expAcct = findAccountByCategory(cat, 'Expense');
-    postJournalEntry(date, 'Expense: ' + desc, [
+    postJournalEntry(date, 'Expense: ' + desc + (chequeNo ? ' (Chq ' + chequeNo + ')' : ''), [
       { account: expAcct ? expAcct.code : '5300', debit: amount, credit: 0 },
       { account: cashAccountForMode(mode), debit: 0, credit: amount }
     ], 'expense', newId);
@@ -20154,7 +20564,7 @@ function approveExpenseEntry(id) {
   r.approvedBy = currentUser.username;
   r.approvedAt = today();
   const expAcct = findAccountByCategory(r.cat, 'Expense');
-  postJournalEntry(r.date, 'Expense: ' + r.desc, [
+  postJournalEntry(r.date, 'Expense: ' + r.desc + (r.chequeNo ? ' (Chq ' + r.chequeNo + ')' : ''), [
     { account: expAcct ? expAcct.code : '5300', debit: r.amount, credit: 0 },
     { account: cashAccountForMode(r.mode), debit: 0, credit: r.amount }
   ], 'expense', r.id);
@@ -25287,6 +25697,9 @@ function openPayrollRunModal(empId) {
   const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   document.getElementById('pr-run-month').value = months[now.getMonth()];
   document.getElementById('pr-run-year').value  = now.getFullYear();
+  document.getElementById('pr-run-mode').value = 'Bank';
+  document.getElementById('pr-run-cheque').value = '';
+  toggleBankAcctField('pr-run-mode', 'pr-run-bankacct-wrap', 'pr-run-bankacct-sel');
 
   const emps = db.employees || [];
   const scopeSel = document.getElementById('pr-run-emp-scope');
@@ -25404,6 +25817,10 @@ async function confirmRunPayroll() {
   const notes    = document.getElementById('pr-run-notes').value.trim();
 
   if (!date) { toast('⚠ Payment date is required', 'error'); return; }
+  const payMode = (document.getElementById('pr-run-mode') || {}).value || 'Bank';
+  const payBankId = payMode === 'Bank' ? ((document.getElementById('pr-run-bankacct-sel') || {}).value || null) : null;
+  const payCheque = payMode === 'Bank' ? ((document.getElementById('pr-run-cheque') || {}).value || '').trim() : '';
+  if (payMode === 'Bank' && getBankAccounts().length && !payBankId) { toast('⚠ Choose the bank account the salaries were paid from', 'error'); return; }
 
   const emps = getPayrollRunScopeEmployees();
   if (!emps.length) { toast('⚠ No employees found to run payroll for', 'error'); return; }
@@ -25477,11 +25894,12 @@ async function confirmRunPayroll() {
     id: grossExpId, date,
     desc: 'Payroll — ' + month + ' ' + year + scopeTag + ' (Wages & Salaries)',
     ref: 'PR-' + String(posted.id).padStart(3,'0'), term,
-    cat: 'Payroll Expenses', mode: 'Bank', amount: totalGross, notes: 'Auto-posted from Payroll run'
+    cat: 'Payroll Expenses', mode: payMode, bankAccountId: payBankId, chequeNo: payCheque,
+    amount: totalGross, notes: 'Auto-posted from Payroll run' + (payCheque ? ' · Cheque ' + payCheque : '')
   });
-  postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Wages & Salaries', [
+  postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Wages & Salaries' + (payCheque ? ' (Chq ' + payCheque + ')' : ''), [
     { account: payrollExpAcct, debit: totalGross, credit: 0 },
-    { account: '1020', debit: 0, credit: totalGross }
+    { account: cashAccountForMode(payMode), debit: 0, credit: totalGross }
   ], 'expense', grossExpId);
   if (totalEmplrCost > 0) {
     const emplrExpId = db.nextExpId++;
@@ -25489,11 +25907,12 @@ async function confirmRunPayroll() {
       id: emplrExpId, date,
       desc: 'Payroll — ' + month + ' ' + year + scopeTag + ' (Employer SSNIT + Tier 2)',
       ref: 'PR-' + String(posted.id).padStart(3,'0') + 'S', term,
-      cat: 'Payroll Expenses', mode: 'Bank', amount: totalEmplrCost, notes: 'Employer statutory contributions — auto-posted'
+      cat: 'Payroll Expenses', mode: payMode, bankAccountId: payBankId, chequeNo: payCheque,
+      amount: totalEmplrCost, notes: 'Employer statutory contributions — auto-posted' + (payCheque ? ' · Cheque ' + payCheque : '')
     });
-    postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Employer SSNIT/Tier 2', [
+    postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Employer SSNIT/Tier 2' + (payCheque ? ' (Chq ' + payCheque + ')' : ''), [
       { account: payrollExpAcct, debit: totalEmplrCost, credit: 0 },
-      { account: '1020', debit: 0, credit: totalEmplrCost }
+      { account: cashAccountForMode(payMode), debit: 0, credit: totalEmplrCost }
     ], 'expense', emplrExpId);
   }
 
@@ -30360,7 +30779,7 @@ function reportWeights() {
   const explicit = c => c && typeof c.weight === 'number' && c.weight > 0;
   const classPct = explicit(core('Class Score')) ? core('Class Score').weight : gs.classScoreMax / gs.totalMax * 100;
   const examPct  = explicit(core('Final Exams')) ? core('Final Exams').weight : gs.examScoreMax / gs.totalMax * 100;
-  const feeders  = cats.filter(c => !c.core && c.feedsReport && c.weight > 0);
+  const feeders  = cats.filter(c => !c.core && c.feedsReport && c.weight > 0 && !(gs.classScoreComposition.enabled && Number(gs.classScoreComposition.weights[c.key]) > 0));
   const active   = explicit(core('Class Score')) || explicit(core('Final Exams')) || feeders.length > 0 || gs.classScoreComposition.enabled;
   return { classPct, examPct, feeders, active, gs };
 }
@@ -30402,9 +30821,10 @@ function blendedTermScore(studentId, subjectId, term, rawGrade) {
     // have enough to compute a Class Score — still count it.
     add('Class Score', 'Class Score', autoClassScore, gs.classScoreMax, w.classPct);
   }
-  (typeof getGradeCategories === 'function' ? getGradeCategories() : []).filter(c => !c.core && c.feedsReport && c.weight > 0 && (c.classes || []).includes(student.cls)).forEach(c => {
+  (typeof getGradeCategories === 'function' ? getGradeCategories() : []).filter(c => !c.core && c.feedsReport && c.weight > 0 && (c.classes || []).includes(student.cls)
+    && !(gs.classScoreComposition.enabled && Number(gs.classScoreComposition.weights[c.key]) > 0)).forEach(c => {
     const comp = (db.gradeComponents || {})[gradeComponentKey(studentId, subjectId, term, c.key)];
-    if (comp) add(c.key, c.name, comp.score, c.max > 0 ? c.max : 100, c.weight);
+    if (comp) add(c.key, c.name, comp.score, markedOutOf(c.key, student.cls, term, subjectId), c.weight);
   });
   if (!possible) return null;
   return { score: Math.round(points / possible * 100), points, possible, parts };
@@ -30487,7 +30907,9 @@ const GRADING_DEFAULT = {
   // Classwork, or any custom one), each contributing its configured share of
   // 100%. Off by default so every existing school keeps typing Class Score in
   // directly, exactly as before.
-  classScoreComposition: { enabled: false, weights: {} }, // weights: { categoryKey: percentage, ... }, summing to 100 among enabled categories
+  // School rule: Class Score = Mid Term Exams + Homework + Classwork + Project Work.
+  // mode 'sum' adds the ticked assessments' marks together (weights just mark which are ticked: 1 = in).
+  classScoreComposition: { enabled: true, mode: 'sum', sumRule: true, weights: { 'Mid Term Exams': 1, 'Homework': 1, 'Classwork': 1, 'Project Work': 1 } },
 };
 function gradingSetup() {
   const g = db.gradingSetup || {};
@@ -30497,9 +30919,12 @@ function gradingSetup() {
   const classScoreMax = num(g.classScoreMax, GRADING_DEFAULT.classScoreMax);
   const examScoreMax  = num(g.examScoreMax,  GRADING_DEFAULT.examScoreMax);
   const rawComp = g.classScoreComposition;
-  const classScoreComposition = (rawComp && typeof rawComp === 'object')
-    ? { enabled: !!rawComp.enabled, weights: (rawComp.weights && typeof rawComp.weights === 'object') ? rawComp.weights : {} }
-    : { enabled: false, weights: {} };
+  // Setups saved before the "add up" rule existed switch to it once (sumRule marks that);
+  // after that, whatever the admin saves in Grading Setup is kept.
+  const classScoreComposition = (rawComp && typeof rawComp === 'object' && rawComp.sumRule)
+    ? { enabled: !!rawComp.enabled, mode: rawComp.mode === 'weighted' ? 'weighted' : 'sum', sumRule: true,
+        weights: (rawComp.weights && typeof rawComp.weights === 'object') ? rawComp.weights : {} }
+    : JSON.parse(JSON.stringify(GRADING_DEFAULT.classScoreComposition));
   return { bands, remarks, classScoreMax, examScoreMax, totalMax: classScoreMax + examScoreMax, classScoreComposition };
 }
 // The band a percentage falls in (bands are highest-first; the last band catches everything below).
@@ -31783,6 +32208,7 @@ function seedGradeCategories() {
     { key: 'Classwork',      name: 'Classwork',      classes: all(), max: 100 },
     { key: 'Class Score',    name: 'Class Score',    classes: all(), core: true },
     { key: 'Homework',       name: 'Homework',       classes: all(), max: 100 },
+    { key: 'Project Work',   name: 'Project Work',   classes: all(), max: 100 },
   ];
 }
 function getGradeCategories() {
@@ -31805,10 +32231,18 @@ function getGradeCategories() {
   // Migration for installs saved before "Classwork" existed — add it once so it's
   // available as a Class Score Composition ingredient without disturbing anything
   // already configured (existing weights, custom categories, etc. are untouched).
-  if (!db.gradeCategories.some(c => c && c.key === 'Classwork')) {
-    db.gradeCategories.push({ key: 'Classwork', name: 'Classwork', classes: [...(typeof CLASSES !== 'undefined' ? CLASSES : [])], max: 100 });
-    try { saveDb(); } catch (e) {}
-  }
+  // These run ONCE per school (remembered in db.gradeCatMigrations). They used to run on
+  // every load, so deleting Classwork or Project Work was undone straight away.
+  const _gm = (db.gradeCatMigrations && typeof db.gradeCatMigrations === 'object') ? db.gradeCatMigrations : {};
+  let _gmChanged = false;
+  [['classwork', 'Classwork'], ['projectWork', 'Project Work']].forEach(([flag, key]) => {
+    if (_gm[flag]) return;
+    if (!db.gradeCategories.some(c => c && c.key === key)) {
+      db.gradeCategories.push({ key, name: key, classes: [...(typeof CLASSES !== 'undefined' ? CLASSES : [])], max: 100 });
+    }
+    _gm[flag] = true; _gmChanged = true;
+  });
+  if (_gmChanged) { db.gradeCatMigrations = _gm; try { saveDb(); } catch (e) {} }
   return db.gradeCategories;
 }
 function gradeCategoriesFor(cls) {
@@ -31817,6 +32251,64 @@ function gradeCategoriesFor(cls) {
 function gradeCategoryMax(key) {
   const c = getGradeCategories().find(x => x.key === key);
   return c && c.max > 0 ? c.max : 100;
+}
+// ── "Marked out of" per subject ──
+// Each assessment has a default total (Assessment Categories), and any subject can have its
+// own total for a class + term (e.g. Maths Mid Term out of 50, English out of 60), set from
+// the column header on Grade Entry. Every calculation uses this, so a mark is always
+// converted using the total its own paper was marked out of.
+function markedOutOfKey(cls, term, catKey, subjectId) { return [cls, term, catKey, subjectId].join('|'); }
+function markedOutOfOverride(cls, term, catKey, subjectId) {
+  const v = Number((db.markedOutOf || {})[markedOutOfKey(cls, term, catKey, subjectId)]);
+  return v > 0 ? v : null;
+}
+function markedOutOf(catKey, cls, term, subjectId) {
+  const o = (cls && term && subjectId) ? markedOutOfOverride(cls, term, catKey, subjectId) : null;
+  if (o) return o;
+  if (catKey === 'Final Exams') return examMarkedOutOf();
+  if (catKey === 'Class Score') return gradingSetup().classScoreMax;
+  return gradeCategoryMax(catKey);
+}
+function _studentCls(studentId) { const st = (db.admissions || []).find(a => a.id === studentId); return st ? st.cls : ''; }
+/** Re-convert stored Final Exams scores from the classroom mark (examRaw) after a total changes. */
+function reconvertExamScores(match) {
+  const exMax = gradingSetup().examScoreMax;
+  let n = 0;
+  Object.keys(db.grades || {}).forEach(k => {
+    const g = db.grades[k];
+    if (!g || g.examRaw === undefined || g.examRaw === null) return;
+    const [sid, subId, term] = k.split('|');
+    const cls = _studentCls(sid);
+    if (!match(cls, term, subId, g)) return;
+    const rawMax = markedOutOf('Final Exams', cls, term, subId);
+    const ex = Math.round(Math.min(g.examRaw, rawMax) / rawMax * exMax * 100) / 100;
+    if (ex !== g.examScore || g.examRawMax !== rawMax) {
+      g.examScore = ex; g.examRawMax = rawMax;
+      g.score = (Number(g.classScore) || 0) + ex;
+      n++;
+    }
+  });
+  return n;
+}
+/** Change the total for one subject's column (this class + term). Blank = back to the default. */
+function setSubjectMarkedOutOf(cls, term, catKey, subjectId, subjectName) {
+  if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); return false; }
+  const def = catKey === 'Final Exams' ? examMarkedOutOf() : gradeCategoryMax(catKey);
+  const cur = markedOutOf(catKey, cls, term, subjectId);
+  const v = prompt(subjectName + ' — ' + catKey + ' (' + cls + ', ' + term + ')\n\nWhat was this paper marked out of?\nLeave blank to use the default (' + def + ').', cur);
+  if (v === null) return false;
+  if (!db.markedOutOf || typeof db.markedOutOf !== 'object') db.markedOutOf = {};
+  const k = markedOutOfKey(cls, term, catKey, subjectId);
+  if (String(v).trim() === '' || Number(v) === def) delete db.markedOutOf[k];
+  else {
+    const n = Number(v);
+    if (!(n > 0)) { toast('⚠ Enter a number above 0'); return false; }
+    db.markedOutOf[k] = n;
+  }
+  if (catKey === 'Final Exams') reconvertExamScores((c, t, sub) => c === cls && t === term && sub === subjectId);
+  saveDb();
+  toast('✅ ' + subjectName + ' ' + catKey + ' is marked out of ' + markedOutOf(catKey, cls, term, subjectId) + ' for ' + cls + ' ' + term);
+  return true;
 }
 
 function gradeComponentKey(studentId, subjectId, term, category) {
@@ -31848,7 +32340,8 @@ function setGradeComponent(studentId, subjectId, term, category, score) {
 function classComponentAverage(studentId, cls, term, category) {
   const subs = subjectsForClass(cls);
   if (!subs.length) return null;
-  const scores = subs.map(sub => { const g = getGradeComponent(studentId, sub.id, term, category); return g ? g.score : null; }).filter(v => v !== null);
+  // Each subject may be marked out of a different total — average the percentages
+  const scores = subs.map(sub => { const g = getGradeComponent(studentId, sub.id, term, category); return g ? g.score / markedOutOf(category, cls, term, sub.id) * 100 : null; }).filter(v => v !== null);
   return scores.length ? Math.round(scores.reduce((a,v)=>a+v,0) / scores.length) : null;
 }
 // Same idea, but for the classScore/examScore fields stored directly on db.grades
@@ -31885,18 +32378,62 @@ function computedClassScore(studentId, subjectId, term, cls) {
   if (!comp.enabled) return null;
   const cats = getGradeCategories().filter(c => !c.core && (Number(comp.weights[c.key]) > 0) && (c.classes || []).includes(cls));
   if (!cats.length) return null;
-  let points = 0, possible = 0;
+  if (comp.mode === 'sum') {
+    // Class Score = Mid Term Exams + Homework + Classwork + Project Work (marks added together).
+    // A part not entered yet counts as 0. If the parts' maximums add up to the Class Score
+    // maximum (e.g. 20 + 10 + 10 + 10 = 50) this is the plain sum; otherwise the sum is
+    // scaled to fit (e.g. four parts out of 100 each → total out of 400 → out of 50).
+    let marks = 0, outOf = 0, anyEntered = false;
+    cats.forEach(c => {
+      const max = markedOutOf(c.key, cls, term, subjectId);
+      outOf += max;
+      const g = getGradeComponent(studentId, subjectId, term, c.key);
+      if (!g || g.score === undefined || g.score === null || g.score === '') return;
+      anyEntered = true;
+      marks += Math.max(0, Math.min(Number(g.score) || 0, max));
+    });
+    if (!anyEntered || !outOf) return null;
+    const v = Math.abs(outOf - gs.classScoreMax) < 0.001 ? marks : marks / outOf * gs.classScoreMax;
+    return Math.round(v * 10) / 10;
+  }
+  // Each part is marked out of its own total (e.g. Mid Term out of 100) and converted to
+  // its share: 75/100 on a 20% part = 15. Class Score = the total of those shares.
+  // A part not entered yet contributes 0.
+  let points = 0, possible = 0, anyEntered = false;
   cats.forEach(c => {
-    const g = getGradeComponent(studentId, subjectId, term, c.key);
-    if (!g) return;
-    const max = c.max > 0 ? c.max : 100;
+    const max = markedOutOf(c.key, cls, term, subjectId);
     const w = Number(comp.weights[c.key]) || 0;
-    points += Math.min(g.score, max) / max * w;
     possible += w;
+    const g = getGradeComponent(studentId, subjectId, term, c.key);
+    if (!g || g.score === undefined || g.score === null || g.score === '') return;
+    anyEntered = true;
+    points += Math.max(0, Math.min(Number(g.score) || 0, max)) / max * w;
   });
-  if (!possible) return null;
-  return Math.round(points / possible * gs.classScoreMax);
+  if (!possible || !anyEntered) return null;
+  return Math.round(points / possible * gs.classScoreMax * 10) / 10;
 }
+
+/** Percentage of the report card a Class Score part is worth (e.g. Mid Term Exams → 20), or null. */
+function classScorePartPct(key, cls) {
+  const gs = gradingSetup(), comp = gs.classScoreComposition;
+  if (!comp.enabled || !(Number(comp.weights[key]) > 0)) return null;
+  const w = reportWeights();
+  const parts = getGradeCategories().filter(c => !c.core && Number(comp.weights[c.key]) > 0 && (!cls || (c.classes || []).includes(cls)));
+  if (comp.mode === 'sum') {
+    const outOf = parts.reduce((a, c) => a + (c.max > 0 ? c.max : 100), 0) || 1;
+    const me = parts.find(c => c.key === key);
+    return me ? Math.round((me.max > 0 ? me.max : 100) / outOf * w.classPct * 10) / 10 : null;
+  }
+  const tw = parts.reduce((a, c) => a + (Number(comp.weights[c.key]) || 0), 0) || 1;
+  return Math.round((Number(comp.weights[key]) || 0) / tw * w.classPct * 10) / 10;
+}
+/** What teachers mark Final Exams out of (default = the Exam Score maximum, i.e. no conversion). */
+function examMarkedOutOf() {
+  const fe = (Array.isArray(db.gradeCategories) ? db.gradeCategories : []).find(c => c.core && c.key === 'Final Exams');
+  const v = fe && Number(fe.markedOutOf);
+  return v > 0 ? v : gradingSetup().examScoreMax;
+}
+function _r1(x) { return Math.round(x * 10) / 10; }
 
 // Short human-readable summary of the current composition — e.g. "Homework
 // (30%), Mid Term Exams (30%), Classwork (40%)" — for the banners shown on
@@ -31904,6 +32441,7 @@ function computedClassScore(studentId, subjectId, term, cls) {
 function classScoreCompositionSummary(cls) {
   const comp = gradingSetup().classScoreComposition;
   const cats = getGradeCategories().filter(c => !c.core && (Number(comp.weights[c.key]) > 0) && (!cls || (c.classes || []).includes(cls)));
+  if (comp.mode === 'sum') return cats.map(c => `${c.name} (/${c.max > 0 ? c.max : 100})`).join(' + ');
   return cats.map(c => `${c.name} (${comp.weights[c.key]}%)`).join(', ');
 }
 
@@ -31947,12 +32485,29 @@ function renderGradeEntry() {
     // entry field — the underlying categories (Homework, Mid Term Exams,
     // Classwork, ...) are what teachers actually type into.
     const classScoreAuto = kgField === 'classScore' && gradingSetup().classScoreComposition.enabled;
+    // Conversion shown under each mark: what it is worth on the report card
+    const _rw = reportWeights();
+    const examRawMax = examMarkedOutOf();
+    const partPct = (!isScoreSplit) ? classScorePartPct(selCategory, selClass) : null;
+    const worthPct = selCategory === 'Final Exams' ? _rw.examPct : selCategory === 'Class Score' ? _rw.classPct : (partPct !== null ? partPct : (selCat.feedsReport && selCat.weight > 0 ? selCat.weight : null));
+    const entryMax = selCategory === 'Final Exams' ? examRawMax : (isScoreSplit ? splitMax : catMax);
+    const worthHtml = (raw, max) => worthPct === null ? '' : `<div class="ge-worth" style="font-size:9.5px;color:${raw !== '' && raw !== null && Number(raw) > max ? 'var(--red)' : 'var(--muted)'};margin-top:2px;white-space:nowrap;min-height:12px" title="Worth on the report card">${geWorthText(raw, max, worthPct)}</div>`;
+    const worthAttrs = worthPct === null ? '' : ` data-worth-pct="${worthPct}"`;
+    const colMax = sub => selCategory === 'Final Exams' ? markedOutOf('Final Exams', selClass, selTerm, sub.id)
+      : (isScoreSplit ? splitMax : markedOutOf(selCategory, selClass, selTerm, sub.id));
+    const canSetOutOf = canEdit && !(selCategory === 'Class Score');
+    window.geEditOutOf = (subId) => {
+      const sub = subs.find(x => x.id === subId);
+      if (sub && setSubjectMarkedOutOf(selClass, selTerm, selCategory, subId, sub.name)) draw();
+    };
     const subHeaders = subs.map(s =>
       `<th style="min-width:90px;padding:10px 8px">
         <div style="display:flex;flex-direction:column;align-items:center;gap:3px">
           <span style="width:8px;height:8px;border-radius:50%;background:${s.color};display:inline-block"></span>
           <span>${s.code}</span>
-          ${isScoreSplit ? `<span style="font-size:9px;font-weight:400;color:var(--muted)">/ ${splitMax}</span>` : (catMax !== 100 ? `<span style="font-size:9px;font-weight:400;color:var(--muted)">/ ${catMax}</span>` : '')}
+          ${(() => { const m = colMax(s), ov = selCategory !== 'Class Score' && markedOutOfOverride(selClass, selTerm, selCategory, s.id);
+            return `<span ${canSetOutOf ? `onclick="geEditOutOf('${s.id}')" style="cursor:pointer;font-size:9px;font-weight:${ov ? 700 : 400};color:${ov ? 'var(--gold)' : 'var(--muted)'};border-bottom:1px dashed currentColor"` : `style="font-size:9px;font-weight:400;color:var(--muted)"`}
+              title="${esc(s.name)}: marked out of ${m}${worthPct !== null ? ', worth ' + _r1(worthPct) + '% of the report card' : ''}${canSetOutOf ? ' — click to change for this subject' : ''}">out of ${m}${canSetOutOf ? ' ✏️' : ''}${worthPct !== null ? ' → ' + _r1(worthPct) + '%' : ''}</span>`; })()}
         </div>
       </th>`
     ).join('');
@@ -31967,19 +32522,24 @@ function renderGradeEntry() {
             return `<td style="text-align:center;padding:6px 4px">
               <span class="ge-score-input ${inputClass}" style="display:inline-flex;align-items:center;justify-content:center;opacity:0.8;cursor:default"
                 title="${esc(sub.name)} — Class Score, computed from ${esc(classScoreCompositionSummary(selClass) || 'the categories set in Grading Setup')}">${computed !== null ? computed : '—'}</span>
+              ${computed !== null ? worthHtml(computed, splitMax) : ''}
             </td>`;
           }
           // Final Exams / Class Score — a single 0–50 input, same format either way.
           const g = getGrade(s.id, sub.id, selTerm, true);
-          const val = g && g[kgField] !== undefined ? g[kgField] : '';
+          let val = g && g[kgField] !== undefined ? g[kgField] : '';
+          // Final Exams are typed as the classroom mark (out of examRawMax) and stored converted
+          const cellMax = colMax(sub);
+          if (kgField === 'examScore' && val !== '') val = (g.examRaw !== undefined && g.examRaw !== null && (!g.examRawMax || g.examRawMax === cellMax)) ? g.examRaw : _r1(Number(val) / splitMax * cellMax);
           const inputClass = (g && g[kgField] !== undefined) ? ('score-' + (gradeBandFor(g[kgField] / splitMax * 100) || { tone: 'd' }).tone) : '';
           const csArg = kgField === 'classScore' ? 'this.value' : 'null';
           const exArg = kgField === 'examScore'  ? 'this.value' : 'null';
           return `<td style="text-align:center;padding:6px 4px">
             <input type="number" class="ge-score-input ${inputClass}"
-              min="0" max="${splitMax}" value="${val}" ${canEdit?'':'disabled'}
-              onchange="geSetScoreKG('${s.id}','${sub.id}','${selTerm}',${csArg},${exArg})"
-              title="${esc(sub.name)} — ${esc(catName)} (out of ${splitMax})">
+              min="0" max="${cellMax}" value="${val}" ${canEdit?'':'disabled'}${worthAttrs} oninput="geRefreshWorth(this)"
+              onchange="geSetScoreKG('${s.id}','${sub.id}','${selTerm}',${csArg},${exArg},this)"
+              title="${esc(sub.name)} — ${esc(catName)} (out of ${cellMax})">
+            ${worthHtml(val, cellMax)}
           </td>`;
         }
         // Mid Term Exams / Homework / Classwork — supplementary tracking by default,
@@ -31988,20 +32548,23 @@ function renderGradeEntry() {
         // but is still typed in here exactly the same way either way.
         const gc = getGradeComponent(s.id, sub.id, selTerm, selCategory);
         const cVal = gc ? gc.score : '';
+        const catMax = colMax(sub); // this subject's own total
         const inputClass = gc ? ('score-' + (gradeBandFor(gc.score / catMax * 100) || { tone: 'd' }).tone) : '';
         return `<td style="text-align:center;padding:6px 4px">
           <input type="number" class="ge-score-input ${inputClass}"
-            min="0" max="${catMax}" value="${cVal}" ${canEdit?'':'disabled'}
+            min="0" max="${catMax}" value="${cVal}" ${canEdit?'':'disabled'}${worthAttrs}
+            oninput="geRefreshWorth(this)"
             onchange="geSetScoreComponent('${s.id}','${sub.id}','${selTerm}','${selCategory}',this.value,this)"
-            title="${esc(sub.name)} — ${esc(catName)}${catMax !== 100 ? ' (out of ' + catMax + ')' : ''}">
+            title="${esc(sub.name)} — ${esc(catName)} (out of ${catMax})">
+          ${worthHtml(cVal, catMax)}
         </td>`;
       }).join('');
 
       const rawAvg = isScoreSplit ? classScoreFieldAverage(s.id, selClass, selTerm, kgField) : classComponentAverage(s.id, selClass, selTerm, selCategory);
-      const avg = rawAvg === null ? null : (isScoreSplit ? Math.round(rawAvg / splitMax * 100) : Math.round(rawAvg / catMax * 100)); // project onto 0–100 for the grade badge
+      const avg = rawAvg === null ? null : (isScoreSplit ? Math.round(rawAvg / splitMax * 100) : rawAvg); // 0–100 for the grade badge (components already averaged as %)
       const {g: ag, cls: acls} = scoreToLetterGrade(avg);
       const avgChip = avg !== null
-        ? `<span class="ge-avg-chip ${acls}" style="background:${GRADE_TONE_BG[(gradeBandFor(avg) || { tone: 'd' }).tone]}">${isScoreSplit ? rawAvg + '/' + splitMax : (catMax !== 100 ? rawAvg + '/' + catMax : avg + '%')} ${ag}</span>`
+        ? `<span class="ge-avg-chip ${acls}" style="background:${GRADE_TONE_BG[(gradeBandFor(avg) || { tone: 'd' }).tone]}">${isScoreSplit ? rawAvg + '/' + splitMax : avg + '%'} ${ag}</span>`
         : `<span style="color:var(--muted);font-size:12px">—</span>`;
 
       return `<tr>
@@ -32097,25 +32660,53 @@ function renderGradeEntry() {
     // separately from the official Final Exams score (see setGradeComponent()).
     window.geSetScoreComponent = (sid, subId, term, category, val, inp) => {
       if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); draw(); return; }
-      const cmax = gradeCategoryMax(category);
+      const cmax = markedOutOf(category, _studentCls(sid), term, subId);
+      if (val !== '' && Number(val) > cmax) {
+        // Don't quietly cut 90 down to 20 — the category is probably set to the wrong "marked out of"
+        toast('⚠ ' + val + ' is more than this category is marked out of (' + cmax + '). Not saved — fix the mark, or click "out of" on the column header to change it for this subject.', 'error');
+        const prev = getGradeComponent(sid, subId, term, category);
+        inp.value = prev ? prev.score : '';
+        geRefreshWorth(inp);
+        return;
+      }
       const score = val === '' ? null : Math.max(0, Math.min(cmax, Number(val)));
       setGradeComponent(sid, subId, term, category, score);
       inp.className = 'ge-score-input' + (score===null ? '' : ' score-' + (gradeBandFor(score / cmax * 100) || { tone: 'd' }).tone);
       if (score !== null && String(score) !== String(val)) inp.value = score; // clamped to this category's maximum
+      geRefreshWorth(inp);
       toast('Saved', 'success');
     };
     // KG 1 / KG 2 only — two inputs (Class Score, Exam Score), each 0–50,
     // auto-summed into the composite score used everywhere else in the app.
-    window.geSetScoreKG = (sid, subId, term, classVal, examVal) => {
+    window.geSetScoreKG = (sid, subId, term, classVal, examVal, inp) => {
       if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); draw(); return; }
       const g = getGrade(sid, subId, term, true) || {};
+      const exMax = gradingSetup().examScoreMax, rawMax = markedOutOf('Final Exams', _studentCls(sid), term, subId);
+      if (examVal !== null && examVal !== '' && Number(examVal) > rawMax) {
+        toast('⚠ ' + examVal + ' is more than this paper is marked out of (' + rawMax + '). Not saved — fix the mark, or click "out of" on the column header to change it.', 'error');
+        if (inp) { const gr = getGrade(sid, subId, term, true); inp.value = gr && gr.examRaw !== undefined ? gr.examRaw : ''; geRefreshWorth(inp); }
+        return;
+      }
       const cs = classVal !== null ? (classVal === '' ? null : Math.max(0, Math.min(gradingSetup().classScoreMax, Number(classVal)))) : (g.classScore !== undefined ? g.classScore : null);
-      const ex = examVal !== null ? (examVal === '' ? null : Math.max(0, Math.min(gradingSetup().examScoreMax, Number(examVal)))) : (g.examScore !== undefined ? g.examScore : null);
+      // The teacher types the classroom mark (e.g. 75 out of 100); it is stored converted
+      // to the Exam Score scale (75/100 × 50 = 37.5) with the original mark kept as examRaw.
+      const raw = examVal !== null ? (examVal === '' ? null : Math.max(0, Math.min(rawMax, Number(examVal)))) : (g.examRaw !== undefined ? g.examRaw : null);
+      const ex = examVal !== null ? (raw === null ? null : Math.round(raw / rawMax * exMax * 100) / 100) : (g.examScore !== undefined ? g.examScore : null);
       if (cs === null && ex === null) {
         setGrade(sid, subId, term, null, '');
       } else {
         const total = (cs || 0) + (ex || 0);
         setGrade(sid, subId, term, total, '', cs === null ? 0 : cs, ex === null ? 0 : ex);
+        const k = gradeKey(sid, subId, term);
+        if (db.grades && db.grades[k]) {
+          if (raw !== null && raw !== undefined) { db.grades[k].examRaw = raw; db.grades[k].examRawMax = rawMax; }
+          else { delete db.grades[k].examRaw; delete db.grades[k].examRawMax; }
+          saveDb();
+        }
+      }
+      if (inp) {
+        if (examVal !== null && raw !== null && String(raw) !== String(examVal)) inp.value = raw; // clamped to the maximum
+        geRefreshWorth(inp);
       }
       toast('Saved', 'success');
     };
@@ -46341,7 +46932,7 @@ function getChartOfAccounts() {
   const accounts = [
     // ── ASSETS (normal balance: Debit) ──
     { code:'1010', name:'Cash in Hand',                 type:'Asset', normal:'debit' },
-    { code:'1020', name:'Cash at Bank',                  type:'Asset', normal:'debit' },
+    { code:'1020', name:'Cash at Bank',                  type:'Asset', normal:'debit', isGroup: true, bankGroup: true }, // group: every bank account set up is listed under it
     { code:'1030', name:'Mobile Money',                  type:'Asset', normal:'debit' },
     { code:'1100', name:'School Fees Receivable',        type:'Asset', normal:'debit' },
     { code:'1110', name:'Feeding Fees Receivable',       type:'Asset', normal:'debit' },
@@ -46713,11 +47304,18 @@ function renderChartOfAccounts() {
     const rows = group.map(a => `
       <tr>
         <td style="font-family:monospace;font-size:11.5px;color:var(--muted)">${a.code}</td>
-        <td><b>${esc(a.name)}</b>${a.custom ? ` <span style="font-size:9px;background:var(--cream2);color:var(--muted);padding:1px 6px;border-radius:8px;margin-left:4px">custom</span>` : ''}</td>
+        <td><b>${esc(a.name)}</b>${a.custom ? ` <span style="font-size:9px;background:var(--cream2);color:var(--muted);padding:1px 6px;border-radius:8px;margin-left:4px">custom</span>` : ''}${a.isGroup ? ` <span style="font-size:9px;background:var(--navy);color:var(--white);padding:1px 6px;border-radius:8px;margin-left:4px">group</span>` : ''}</td>
         <td style="font-size:11px;color:var(--muted);text-transform:capitalize">${a.normal}</td>
         <td style="font-weight:600;color:${a.balance>=0?'var(--navy)':'var(--red)'}">GHS ${fmt(Math.abs(a.balance))}${a.balance<0?' (cr)':''}</td>
         <td><button class="btn btn-sm btn-outline" onclick="window._glPreselectAccount='${a.code}'; navigate('generalledger')">📖 View Ledger</button></td>
-      </tr>`).join('');
+      </tr>${a.bankGroup ? cashAtBankSubAccounts().map(b => `
+      <tr style="background:var(--cream)">
+        <td style="font-family:monospace;font-size:11px;color:var(--muted);padding-left:22px">${b.code}</td>
+        <td style="padding-left:22px">↳ ${esc(b.name)}${b.bankName || b.accountNumber ? `<span style="font-size:11px;color:var(--muted)"> · ${esc([b.bankName, b.accountNumber].filter(Boolean).join(' '))}</span>` : ''}</td>
+        <td style="font-size:11px;color:var(--muted)">debit</td>
+        <td style="color:${b.balance>=0?'var(--navy)':'var(--red)'}">GHS ${fmt(Math.abs(b.balance))}${b.balance<0?' (overdrawn)':''}</td>
+        <td><button class="btn btn-sm btn-outline" onclick="window._bkPreselectAccount='${b.id}'; navigate('bankaccount')">🏦 Transactions</button></td>
+      </tr>`).join('') : ''}`).join('');
     return `
       <div class="card" style="margin-bottom:14px">
         <div class="card-header" style="background:${meta.color}">
@@ -47062,9 +47660,26 @@ function mjeRemoveLine(idx) {
 }
 
 function mjeUpdateLine(idx, field, value) {
+  if (!_mjeLines[idx]) return;
   if (field === 'account') _mjeLines[idx].account = value;
   else _mjeLines[idx][field] = parseFloat(value) || 0;
-  mjeRenderLines();
+  // Only refresh the totals — redrawing the lines here wiped the box being typed in
+  // after every keystroke (you could only ever type one digit), so entries couldn't be posted.
+  mjeUpdateTotals();
+}
+
+function mjeUpdateTotals() {
+  const el = document.getElementById('mje-balance-check');
+  if (!el) return;
+  const totalDebit  = _mjeLines.reduce((a,l) => a + (l.debit||0), 0);
+  const totalCredit = _mjeLines.reduce((a,l) => a + (l.credit||0), 0);
+  const balanced = Math.abs(totalDebit - totalCredit) < 0.005 && totalDebit > 0;
+  const diff = Math.abs(totalDebit - totalCredit);
+  el.innerHTML =
+    `Total Debit: <b>GHS ${fmt(totalDebit)}</b> &nbsp;|&nbsp; Total Credit: <b>GHS ${fmt(totalCredit)}</b> &nbsp;|&nbsp;
+     <span style="color:${balanced?'var(--green)':'var(--red)'};font-weight:700">${balanced ? '✅ Balanced — ready to post' : (totalDebit === 0 && totalCredit === 0 ? 'Enter the amounts' : '⚠ Not balanced — difference GHS ' + fmt(diff))}</span>`;
+  const btn = document.getElementById('mje-post-btn');
+  if (btn) btn.disabled = !balanced;
 }
 
 function mjeRenderLines() {
@@ -47081,12 +47696,7 @@ function mjeRenderLines() {
       <button class="btn btn-sm btn-danger" onclick="mjeRemoveLine(${idx})">✕</button>
     </div>`).join('');
 
-  const totalDebit  = _mjeLines.reduce((a,l) => a + (l.debit||0), 0);
-  const totalCredit = _mjeLines.reduce((a,l) => a + (l.credit||0), 0);
-  const balanced = Math.abs(totalDebit - totalCredit) < 0.005;
-  document.getElementById('mje-balance-check').innerHTML =
-    `Total Debit: <b>GHS ${fmt(totalDebit)}</b> &nbsp;|&nbsp; Total Credit: <b>GHS ${fmt(totalCredit)}</b> &nbsp;|&nbsp;
-     <span style="color:${balanced?'var(--green)':'var(--red)'};font-weight:700">${balanced ? '✅ Balanced' : '⚠ Not balanced — cannot save'}</span>`;
+  mjeUpdateTotals();
 }
 
 function saveManualJournal() {
@@ -47096,7 +47706,9 @@ function saveManualJournal() {
   const narration = document.getElementById('mje-narration').value.trim();
   if (!date) { toast('⚠ Enter a date'); return; }
   if (!narration) { toast('⚠ Enter a narration describing this entry'); return; }
-  if (_mjeLines.some(l => !l.account)) { toast('⚠ Every line needs an account selected'); return; }
+  if (_mjeLines.some(l => !l.account && ((l.debit || 0) || (l.credit || 0)))) { toast('⚠ Every line with an amount needs an account selected'); return; }
+  if (_mjeLines.some(l => (l.debit || 0) && (l.credit || 0))) { toast('⚠ A line can have a debit OR a credit, not both — split it into two lines'); return; }
+  if (_mjeLines.filter(l => l.account && ((l.debit || 0) || (l.credit || 0))).length < 2) { toast('⚠ A journal entry needs at least two lines with amounts'); return; }
   const totalDebit  = _mjeLines.reduce((a,l) => a + (l.debit||0), 0);
   const totalCredit = _mjeLines.reduce((a,l) => a + (l.credit||0), 0);
   if (Math.abs(totalDebit - totalCredit) > 0.005) { toast('⚠ Debits and credits must be equal'); return; }
@@ -47109,7 +47721,7 @@ function saveManualJournal() {
     if (!db.nextPendingJeId) db.nextPendingJeId = 1;
     db.pendingJournalEntries.push({
       id: 'PJE-' + String(db.nextPendingJeId++).padStart(4, '0'),
-      date, narration, lines: JSON.parse(JSON.stringify(_mjeLines)),
+      date, narration, lines: JSON.parse(JSON.stringify(_mjeLines.filter(l => (l.debit || 0) || (l.credit || 0)))),
       submittedBy: currentUser.username, submittedAt: today()
     });
     saveDb();
@@ -47119,12 +47731,13 @@ function saveManualJournal() {
     return;
   }
 
-  const ok = postJournalEntry(date, narration, _mjeLines, 'manual', null);
+  const ok = postJournalEntry(date, narration, _mjeLines.filter(l => (l.debit || 0) || (l.credit || 0)), 'manual', null);
   if (!ok) { toast('⚠ Could not post — entry is not balanced'); return; }
+  const je = db.journalEntries[db.journalEntries.length - 1];
   saveDb();
   closeModal('manual-journal-modal');
   renderGeneralLedger();
-  toast('✅ Journal entry posted');
+  toast('✅ Journal entry ' + (je && je.ref ? je.ref + ' ' : '') + 'posted to the General Ledger');
 }
 
 function approvePendingJournalEntry(id) {
@@ -47520,6 +48133,17 @@ function deleteCustomAssetLiabAccount(code) {
 function getGroupAccounts() {
   return getChartOfAccounts().filter(a => a.isGroup);
 }
+// Cash at Bank (1020) is a group account: its sub-accounts are the bank accounts set up on
+// the Bank Account page (each with its own balance). Every bank posting still goes to 1020
+// in the General Ledger, so 1020 is the control total and the bank accounts break it down.
+const CASH_AT_BANK_CODE = '1020';
+function bankSubAccountCode(index) { return CASH_AT_BANK_CODE + '-' + String(index + 1).padStart(2, '0'); }
+function cashAtBankSubAccounts() {
+  return getBankAccounts().map((a, i) => ({
+    code: bankSubAccountCode(i), id: a.id, name: a.name, bankName: a.bankName || '', accountNumber: a.accountNumber || '',
+    isDefault: !!a.isDefault, balance: bankAccountBalance(a.id)
+  }));
+}
 function getGroupSubAccounts(groupCode) {
   return (db.groupSubAccounts || []).filter(s => s.groupCode === groupCode);
 }
@@ -47555,6 +48179,57 @@ function renderGroupAccounts() {
         </div>
         <button class="btn btn-primary" style="margin-top:14px" onclick="navigate('chartofaccounts')">Go to Chart of Accounts</button>
       </div>`;
+    return;
+  }
+
+  if (group && group.bankGroup) {
+    const banks = cashAtBankSubAccounts();
+    const glBal = getAccountLedgerBalance(selGroupCode);
+    const subTotal = banks.reduce((a, b) => a + b.balance, 0);
+    const diff = Math.round((glBal - subTotal) * 100) / 100;
+    const canBank = canEditCurrentPage('bankaccount');
+    const bRows = banks.map(b => `<tr>
+      <td style="font-family:monospace;font-size:11.5px;color:var(--muted)">${b.code}</td>
+      <td><b>${esc(b.name)}</b>${b.isDefault ? ' <span class="badge" style="background:var(--gold2);color:var(--navy);margin-left:4px">Default</span>' : ''}</td>
+      <td>${esc(b.bankName || '—')}</td>
+      <td>${esc(b.accountNumber || '—')}</td>
+      <td style="font-weight:700;color:${b.balance >= 0 ? 'var(--navy)' : 'var(--red)'}">GHS ${fmt(Math.abs(b.balance))}${b.balance < 0 ? ' (overdrawn)' : ''}</td>
+      <td style="display:flex;gap:5px;padding:8px 10px">
+        <button class="btn btn-sm btn-outline" onclick="window._bkPreselectAccount='${b.id}'; navigate('bankaccount')">🏦 Transactions</button>
+        ${canBank ? `<button class="btn btn-sm btn-outline" onclick="openBankAccountEditModal('${b.id}')">✏️</button>` : ''}
+      </td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty-state">No bank accounts set up yet — add one with "+ New Bank Account".</td></tr>';
+    el.innerHTML = `
+    <div class="section-header">
+      <div><div class="section-title">🔗 Group Accounts</div><div class="section-sub">${esc(group.name)} — ${group.type} · code ${group.code} · every bank account set up is listed under it</div></div>
+      <div style="display:flex;gap:8px">
+        ${canEdit ? `<button class="btn btn-outline" onclick="navigate('chartofaccounts')">+ New Group Account</button>` : ''}
+        ${canBank ? `<button class="btn btn-primary" onclick="openBankAccountEditModal()">+ New Bank Account</button>` : ''}
+      </div>
+    </div>
+    <div style="margin-bottom:14px">
+      <select id="ga-group-select" onchange="renderGroupAccounts()" style="font-weight:600;min-width:220px">
+        ${groups.map(g => `<option value="${g.code}" ${g.code===selGroupCode?'selected':''}>${esc(g.name)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="kpi-grid kpi-grid-3" style="margin-bottom:16px">
+      <div class="kpi-card navy"><div class="kpi-label">Cash at Bank — Total (General Ledger)</div><div class="kpi-value">GHS ${fmt(glBal)}</div><div class="kpi-sub">Ties to the Balance Sheet and Trial Balance</div></div>
+      <div class="kpi-card green"><div class="kpi-label">Sum of Bank Accounts</div><div class="kpi-value">GHS ${fmt(subTotal)}</div><div class="kpi-sub">${banks.length} bank account${banks.length !== 1 ? 's' : ''}</div></div>
+      <div class="kpi-card ${Math.abs(diff) < 0.01 ? 'gold' : 'red'}"><div class="kpi-label">Difference</div><div class="kpi-value">GHS ${fmt(Math.abs(diff))}</div><div class="kpi-sub">${Math.abs(diff) < 0.01 ? '✅ Bank accounts agree with the ledger' : 'Usually opening balances or manual journals to 1020 — see note below'}</div></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-title">Bank accounts under Cash at Bank</span></div>
+      <table>
+        <thead><tr><th>Code</th><th>Account</th><th>Bank</th><th>Account No.</th><th>Balance</th><th></th></tr></thead>
+        <tbody>${bRows}</tbody>
+        ${banks.length ? `<tfoot><tr style="font-weight:700"><td></td><td colspan="3">Total</td><td>GHS ${fmt(subTotal)}</td><td></td></tr></tfoot>` : ''}
+      </table>
+    </div>
+    <div style="padding:10px 4px;font-size:11px;color:var(--muted);line-height:1.6">
+      ℹ Bank accounts are added, edited and removed on the <b>Bank Account</b> page (or with "+ New Bank Account" here) and appear under Cash at Bank automatically.
+      Each one's balance is its opening balance plus every bank receipt and payment tagged to it. The ledger total can differ when opening balances
+      haven't been posted to the ledger, or when a Manual Journal Entry posts to 1020 without a bank account.
+    </div>`;
     return;
   }
 
@@ -52927,7 +53602,8 @@ function renderBankAccount() {
   const search   = (document.getElementById('bk-search')       || {value:''}).value.toLowerCase();
   const typeFil  = (document.getElementById('bk-type-filter')  || {value:''}).value; // '', 'in', 'out'
   const srcFil   = (document.getElementById('bk-src-filter')   || {value:''}).value; // '', 'revenue','expense','fee','ledger'
-  const acctFil  = (document.getElementById('bk-account-filter') || {value:'ALL'}).value; // 'ALL' or a bankAccountId
+  let acctFil  = (document.getElementById('bk-account-filter') || {value:'ALL'}).value; // 'ALL' or a bankAccountId
+  if (window._bkPreselectAccount) { acctFil = window._bkPreselectAccount; window._bkPreselectAccount = null; }
   const accts    = getBankAccounts();
 
   // ── Build a unified chronological list from every source that touches the bank ──
@@ -52944,7 +53620,7 @@ function renderBankAccount() {
   });
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId)) return;
-    rows.push({ date: e.date, desc: e.desc, ref: e.ref, amount: e.amount || 0, direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
+    rows.push({ date: e.date, desc: e.desc, ref: chequeRefText(e), amount: e.amount || 0, direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
   });
   const _voided = feeTxVoidedByClearIds();
   (db.txHistory || []).forEach(tx => {
@@ -53118,12 +53794,22 @@ function toggleBankAcctField(modeSelId, wrapId, selectId) {
   const mode = document.getElementById(modeSelId).value;
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
+  const chq = document.getElementById(wrapId.replace('bankacct-wrap', 'cheque-wrap'));
   if (mode === 'Bank') {
     wrap.style.display = '';
     populateBankAcctSelect(selectId);
+    if (chq) chq.style.display = '';
   } else {
     wrap.style.display = 'none';
+    if (chq) chq.style.display = 'none';
   }
+}
+/** Text used wherever a bank payment's reference is shown: "Chq 001234" and/or the typed reference. */
+function chequeRefText(rec) {
+  if (!rec) return '';
+  const c = rec.chequeNo ? 'Chq ' + rec.chequeNo : '';
+  if (c && rec.ref && rec.ref !== rec.chequeNo) return rec.ref + ' · ' + c;
+  return c || rec.ref || '';
 }
 // Account-specific balance: opening balance + everything actually tagged to this account —
 // manual Bank Account ledger entries, plus Revenue/Expense/Fee-payment/Admission-fee rows
@@ -53227,8 +53913,11 @@ function saveBankAccount() {
 
   saveDb();
   closeModal('bank-account-edit-modal');
-  renderBankAccountsList();
-  renderBankAccount();
+  try { renderBankAccountsList(); } catch (e) {}
+  try { renderBankAccount(); } catch (e) {}
+  // Bank accounts are listed under Cash at Bank (1020) — refresh those screens too
+  try { if (document.getElementById('page-groupaccounts')?.classList.contains('active')) renderGroupAccounts(); } catch (e) {}
+  try { if (document.getElementById('page-chartofaccounts')?.classList.contains('active')) renderChartOfAccounts(); } catch (e) {}
 }
 
 function setDefaultBankAccount(id) {
@@ -53514,7 +54203,7 @@ function buildBankCashBookRows(acctId, opts) {
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || !inRange(e.date)) return;
     rows.push({
-      id: 'exp-' + e.id, date: e.date || '', desc: e.desc || 'Expense', ref: e.ref || '',
+      id: 'exp-' + e.id, date: e.date || '', desc: e.desc || 'Expense', ref: e.chequeNo || e.ref || '',
       amount: e.amount || 0, direction: 'out', source: 'expense', sourceId: e.id
     });
   });
@@ -54900,6 +55589,10 @@ function renderBalanceSheet() {
               </span>
               <span class="bs-amount" style="color:var(--green)">GHS ${fmt(cashAtBank)}</span>
             </div>
+            ${(typeof cashAtBankSubAccounts === 'function' ? cashAtBankSubAccounts() : []).map(b => `<div class="bs-row" style="font-size:12px;color:var(--muted);padding-left:26px">
+              <span>↳ ${esc(b.code)} ${esc(b.name)}${b.bankName ? ' · ' + esc(b.bankName) : ''}</span>
+              <span>GHS ${fmt(b.balance)}</span>
+            </div>`).join('')}
             <div class="bs-row">
               <span>
                 📱 Mobile Money (MoMo)
