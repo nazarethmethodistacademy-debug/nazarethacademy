@@ -6213,7 +6213,7 @@
       <button class="year-chip" id="year-chip-btn" onclick="openYearModal()" title="Switch academic year">
         📅 <span id="active-year-label">2025/26</span> ▾
       </button>
-      <span id="sync-status" style="font-size:11px;font-weight:500;padding:3px 10px;border-radius:20px;background:var(--cream);border:1px solid var(--border)"><span style="color:var(--muted)">☁ Live</span></span>
+      <span id="sync-status" style="display:inline-block;min-width:86px;text-align:center;font-size:11px;font-weight:500;padding:3px 10px;border-radius:20px;background:var(--cream);border:1px solid var(--border)"><span style="color:var(--muted)">☁ Live</span></span>
       <div class="user-badge-wrap">
         <div class="user-badge" id="user-badge-btn" onclick="toggleUserMenu(event)" title="Account menu" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false">
           <div class="user-avatar" id="user-avatar">?</div>
@@ -11170,7 +11170,8 @@ function openGradingSetupModal() {
   const cur = gradingSetup();
   _gsDraft = JSON.parse(JSON.stringify({
     bands: cur.bands, remarks: cur.remarks, classScoreMax: cur.classScoreMax, examScoreMax: cur.examScoreMax,
-    classScoreComposition: cur.classScoreComposition
+    classScoreComposition: cur.classScoreComposition,
+    gradeLock: gradeLockPerms()
   }));
   let ov = document.getElementById('grading-setup-modal');
   if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'grading-setup-modal'; document.body.appendChild(ov); }
@@ -11212,6 +11213,7 @@ function drawGradingSetup() {
         </div>
 
         ${gscPanelHtml(d)}
+        ${gsLockPanelHtml(d)}
 
         <div style="font-weight:600;color:var(--navy);font-size:13px;margin-bottom:6px">Grade bands</div>
         <table style="width:100%"><thead><tr><th>From (%)</th><th>Grade</th><th>Remark word (Nursery)</th><th>Printed key wording</th><th>Colour</th><th></th></tr></thead>
@@ -11283,6 +11285,26 @@ function gscSetWeight(key, val) {
     el.textContent = t + '%';
     el.style.color = ok ? 'var(--green)' : 'var(--red)';
   }
+}
+function gsLockToggle(kind, role, on) {
+  const l = _gsDraft.gradeLock || (_gsDraft.gradeLock = gradeLockPerms());
+  l[kind] = (l[kind] || []).filter(r => r !== role);
+  if (on) l[kind].push(role);
+}
+function gsLockPanelHtml(d) {
+  const l = d.gradeLock || gradeLockPerms();
+  const roles = ['Admin'].concat(typeof ACL_ROLES !== 'undefined' ? ACL_ROLES : ['Bursar', 'Secretary', 'Headteacher', 'Teacher', 'Class Teacher']);
+  const rows = roles.map(r => `<tr>
+    <td style="padding:6px 12px;color:var(--navy);font-weight:500">${esc(r)}</td>
+    <td style="text-align:center"><input type="checkbox" ${l.edit.includes(r) ? 'checked' : ''} onchange="gsLockToggle('edit','${esc(r)}',this.checked)"></td>
+    <td style="text-align:center"><input type="checkbox" ${l.delete.includes(r) ? 'checked' : ''} onchange="gsLockToggle('delete','${esc(r)}',this.checked)"></td>
+  </tr>`).join('');
+  return `<div style="margin-bottom:18px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--cream2)">
+    <div style="font-weight:700;color:var(--navy);margin-bottom:4px">🔒 Saved grades</div>
+    <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">On Grade Entry, marks stay as a draft until the teacher clicks <b>Save grades</b>. Saved marks are locked for everyone except the roles ticked here.
+      Every change or deletion is recorded in the <b>Change log</b> on Grade Entry. Untick every role to lock saved grades completely.</div>
+    <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Role</th><th style="text-align:center">Can edit saved grades</th><th style="text-align:center">Can delete saved grades</th></tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
 }
 function gscPanelHtml(d) {
   const comp = d.classScoreComposition;
@@ -11378,7 +11400,9 @@ function gsSave() {
   }
   d.bands.sort((x, y) => y.min - x.min); d.remarks.sort((x, y) => y.min - x.min);
   if (d.classScoreComposition) d.classScoreComposition.sumRule = true;
-  db.gradingSetup = JSON.parse(JSON.stringify(d));
+  if (d.gradeLock) db.gradeLock = JSON.parse(JSON.stringify(d.gradeLock));
+  const _gsOut = JSON.parse(JSON.stringify(d)); delete _gsOut.gradeLock;
+  db.gradingSetup = _gsOut;
   saveDb();
   closeModal('grading-setup-modal');
   toast('✅ Grading setup saved — report cards and Grade Entry now use it');
@@ -11889,6 +11913,64 @@ if (fbDb) fbDb.ref('.info/connected').on('value', snap => {
     try { flushOfflineQueue(); } catch (e) { console.warn('flushOfflineQueue', e); }
   }
 });
+
+// ══════════════ WHO ELSE IS ONLINE ══════════════
+// Each signed-in device records (name, role, page) under nazareth_presence/<year>; the entry
+// is removed automatically when the device disconnects. The top bar shows how many others
+// are online, and names anyone on the same page. Purely informational — if the database
+// rules don't allow this path, it quietly stays hidden.
+let _presRef = null, _presList = {}, _presSid = Math.random().toString(36).slice(2, 10);
+function presencePath() { return 'nazareth_presence/' + (typeof ACTIVE_YEAR !== 'undefined' ? ACTIVE_YEAR : 'all'); }
+function presenceStart() {
+  try {
+    if (!fbDb || !currentUser || !currentUser.username || _presRef) return;
+    const id = (typeof usageUserKey === 'function' ? usageUserKey(currentUser.username) : currentUser.username.replace(/[.#$\[\]\/]/g, '_')) + '_' + _presSid;
+    _presRef = fbDb.ref(presencePath() + '/' + id);
+    _presRef.onDisconnect().remove().catch(() => {});
+    presenceUpdate();
+    fbDb.ref(presencePath()).on('value', snap => { _presList = snap.val() || {}; presenceRender(); }, () => { _presList = {}; presenceRender(); });
+    setInterval(presenceUpdate, 60 * 1000);
+    window.addEventListener('beforeunload', () => { try { _presRef && _presRef.remove(); } catch (e) {} });
+  } catch (e) { console.warn('presence', e); }
+}
+function presenceUpdate() {
+  if (!_presRef || !currentUser) return;
+  const page = window._currentPage || 'dashboard';
+  _presRef.set({
+    user: currentUser.username, name: currentUser.name || currentUser.username, role: currentUser.role || '',
+    page, pageTitle: (typeof pageTitles !== 'undefined' && pageTitles[page]) || page,
+    at: firebase.database.ServerValue.TIMESTAMP
+  }).catch(() => {});
+}
+function presenceRender() {
+  let el = document.getElementById('presence-status');
+  const sync = document.getElementById('sync-status');
+  if (!el && sync && sync.parentNode) {
+    el = document.createElement('span');
+    el.id = 'presence-status';
+    el.style.cssText = 'font-size:11px;font-weight:500;padding:3px 10px;border-radius:20px;background:var(--cream);border:1px solid var(--border);margin-left:6px;cursor:default';
+    sync.parentNode.insertBefore(el, sync.nextSibling);
+  }
+  if (!el) return;
+  const me = currentUser ? currentUser.username : '';
+  const now = Date.now();
+  const seen = {};
+  Object.keys(_presList).forEach(k => {
+    const v = _presList[k];
+    if (!v || !v.user || v.user === me) return;
+    if (v.at && now - v.at > 3 * 60 * 1000) return; // stale (device asleep)
+    seen[v.user] = v; // one line per person even with several tabs open
+  });
+  const others = Object.values(seen);
+  if (!others.length) { el.style.display = 'none'; return; }
+  const here = others.filter(o => o.page === window._currentPage);
+  el.style.display = '';
+  el.title = 'Also signed in now:\n' + others.map(o => '• ' + o.name + (o.role ? ' (' + o.role + ')' : '') + ' — ' + o.pageTitle).join('\n') +
+    '\n\nEveryone\'s entries are merged automatically — different students, subjects or records never overwrite each other.';
+  el.innerHTML = here.length
+    ? `<span style="color:var(--gold)">👥 ${esc(here.map(o => o.name).slice(0, 2).join(', '))}${here.length > 2 ? ' +' + (here.length - 2) : ''} also on this page</span>`
+    : `<span style="color:var(--muted)">👥 ${others.length} other${others.length > 1 ? 's' : ''} online</span>`;
+}
 
 // ══════════════ OFFLINE QUEUE + LOCAL DURABILITY ══════════════
 const OFFLINE_Q_KEY = 'nazareth_offline_queue_v1';
@@ -12619,7 +12701,35 @@ function bumpIdCounters() {
   });
 }
 
+// ── Save queue ──
+// Every edit calls saveDb(). With several quick edits (typing marks down a column)
+// saves used to run side by side, each sending a whole section. Now one save runs at
+// a time on this device; anything changed meanwhile goes out in a single follow-up save.
+let _saveInFlight = null, _saveAgain = false, _saveAgainBypass = false, _saveNext = null;
 function saveDb(bypassLock) {
+  if (_saveInFlight) {
+    _saveAgain = true;
+    _saveAgainBypass = _saveAgainBypass || !!bypassLock;
+    try { mirrorSaveSoon(); } catch (e) {}
+    if (!_saveNext) { let res; const pr = new Promise(r => { res = r; }); _saveNext = { pr, res }; }
+    return _saveNext.pr;
+  }
+  const p = _saveDbNow(bypassLock);
+  if (!p || typeof p.then !== 'function') return p;
+  _saveInFlight = p.then(v => v, e => { console.warn('save', e); }).then(v => {
+    _saveInFlight = null;
+    if (_saveAgain) {
+      const b = _saveAgainBypass, nxt = _saveNext;
+      _saveAgain = false; _saveAgainBypass = false; _saveNext = null;
+      const p2 = saveDb(b);
+      Promise.resolve(p2).then(() => nxt && nxt.res(), () => nxt && nxt.res());
+    }
+    return v;
+  });
+  return _saveInFlight;
+}
+
+function _saveDbNow(bypassLock) {
   if (db.yearLocked && !bypassLock) {
     toast(`🔒 ${ACTIVE_YEAR.replace('_','/')} is locked — no changes can be saved. Ask an admin to unlock it first.`, 'error');
     return;
@@ -12719,8 +12829,42 @@ function saveDb(bypassLock) {
     _sent[key] = JSON.parse(serialized[key] === undefined ? 'null' : serialized[key]);
   });
   _mergeReassigned = [];
+  const _safeKey = k => typeof k === 'string' && k.length > 0 && k.length < 700 && !/[.#$\[\]\/]/.test(k);
+  // Sections keyed by id (grades, gradeComponents, attendance, payments…): send only the
+  // entries that changed — and inside an entry only the fields that changed. Two people
+  // working on different students/subjects/days then never touch each other's data, and
+  // each save is tiny instead of the whole section.
+  const _granularUpdates = (key, base) => {
+    const loc = _sent[key];
+    if (_isCounterKey(key) || !_mIsObj(loc) || _mIsIndexObj(loc) || !_mIsObj(base) || _mIsIndexObj(base)) return null;
+    const upd = {};
+    const keys = new Set([...Object.keys(base), ...Object.keys(loc)]);
+    for (const k of keys) {
+      const b = base[k], l = loc[k];
+      if (_mEq(b, l)) continue;
+      if (!_safeKey(k)) return null;
+      if (_mIsObj(b) && _mIsObj(l) && !_mIsIndexObj(b) && !_mIsIndexObj(l)) {
+        const fk = new Set([...Object.keys(b), ...Object.keys(l)]);
+        for (const f of fk) {
+          if (_mEq(b[f], l[f])) continue;
+          if (!_safeKey(f)) return null;
+          upd[k + '/' + f] = (l[f] === undefined || l[f] === null) ? null : sanitizeUndefined(l[f]);
+        }
+      } else {
+        upd[k] = (l === undefined || l === null) ? null : sanitizeUndefined(l);
+      }
+      if (Object.keys(upd).length > 3000) return null; // very large change — send the section in one go instead
+    }
+    return upd;
+  };
   const _txOne = key => {
     const base = (_lastSavedSnapshot[key] === undefined) ? undefined : JSON.parse(_lastSavedSnapshot[key]);
+    const upd = _granularUpdates(key, base);
+    if (upd) {
+      _merged[key] = _sent[key];
+      if (!Object.keys(upd).length) return Promise.resolve();
+      return fbDb.ref(FB_PATH + '/' + key).update(upd);
+    }
     return fbDb.ref(FB_PATH + '/' + key).transaction(current => {
       const cur = (current === null) ? undefined : current;
       const m = mergeDbKey(key, base, _sent[key], cur);
@@ -13267,7 +13411,9 @@ function initDb(callback) {
       // First load — boot the app
       callback._called = true;
       callback();
-    } else if (!_isSaving) {
+    } else if (_isSaving && document.querySelector('#ge-inner input[data-ge]') && typeof geRefreshInPlace === 'function') {
+      try { geRefreshInPlace(); } catch (e) {}
+  } else if (!_isSaving) {
       // Another user changed data — re-render current page (isolated failures)
       const activePage = document.querySelector('.page.active');
       if (activePage) {
@@ -13287,6 +13433,8 @@ function initDb(callback) {
           backup:      renderBackupPage,
           export:      renderExportPortal,
           grades: function(){
+            // Update the marks in place — never rebuild the page while someone is entering grades
+            if (document.querySelector('#ge-inner input[data-ge]') && typeof geRefreshInPlace === 'function') { geRefreshInPlace(); return; }
             if (isSoftLocalEditActive()) return;
             if (typeof renderGradeEntry === 'function') preserveScroll(() => renderGradeEntry());
           },
@@ -15113,7 +15261,11 @@ function navigate(page, _isBack) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + page).classList.add('active');
+  if (window._currentPage === 'grades' && page !== 'grades' && typeof geDraftCount === 'function' && geDraftCount()) {
+    toast('✏️ ' + geDraftCount() + ' unsaved mark(s) kept as a draft on this device — go back to Grade Entry and click Save grades', 'error');
+  }
   document.getElementById('topbar-title').textContent = pageTitles[page];
+  setTimeout(() => { try { presenceUpdate(); presenceRender(); } catch (e) {} }, 0);
   // ── History management ──
   if (!_isBack && window._currentPage && window._currentPage !== page) {
     // Push the page we're leaving onto the stack
@@ -29571,6 +29723,7 @@ function showApp(user) {
       renderNotifBell();
       checkUrgentNotifToast();
       logLoginOnce();
+      try { presenceStart(); } catch (e) {}
       applyYearLockUI();
       if (!window._notifIntervalStarted) {
         window._notifIntervalStarted = true;
@@ -29784,6 +29937,7 @@ function closeUserMenu() {
 })();
 
 async function logoutUser() {
+  try { if (_presRef) { _presRef.onDisconnect().cancel(); _presRef.remove(); _presRef = null; } } catch (e) {}
   if (!confirm('Sign out of Ecole Systems Finance?')) return;
   closeUserMenu();
   clearSession();
@@ -32311,6 +32465,271 @@ function setSubjectMarkedOutOf(cls, term, catKey, subjectId, subjectName) {
   return true;
 }
 
+// ══════════════ SAVED GRADES ARE LOCKED ══════════════
+// Grade Entry works as a draft: marks typed in are kept on this device (highlighted) until
+// the teacher clicks "Save grades". Once saved, a mark is locked: nobody can change or
+// clear it unless their role is allowed in Settings → Grading Setup → "Saved grades".
+// Every change to a saved mark is written to the grade change log.
+function gradeLockPerms() {
+  const g = (db.gradeLock && typeof db.gradeLock === 'object') ? db.gradeLock : {};
+  return { edit: Array.isArray(g.edit) ? g.edit : ['Admin'], delete: Array.isArray(g.delete) ? g.delete : ['Admin'] };
+}
+function canEditSavedGrades()   { return !!(currentUser && gradeLockPerms().edit.includes(currentUser.role)); }
+function canDeleteSavedGrades() { return !!(currentUser && gradeLockPerms().delete.includes(currentUser.role)); }
+// Was this field of a db.grades record actually entered? (Older records padded the other half with 0.)
+function gradeFieldSaved(g, f) {
+  if (!g) return false;
+  if (g.entered && typeof g.entered === 'object') return !!g.entered[f];
+  return g[f] !== undefined && g[f] !== null && Number(g[f]) !== 0;
+}
+function logGradeChange(e) {
+  if (!Array.isArray(db.gradeAudit)) db.gradeAudit = [];
+  db.gradeAudit.push(Object.assign({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(),
+    by: currentUser ? currentUser.username : '', role: currentUser ? currentUser.role : '' }, e));
+  if (db.gradeAudit.length > 5000) db.gradeAudit = db.gradeAudit.slice(-5000);
+}
+function _gradeLockRefuse(what) {
+  toast('🔒 This ' + what + ' is already saved and locked. Only roles allowed in Settings → Grading Setup → Saved grades can ' + (what.startsWith('mark') ? 'change' : 'change') + ' it.', 'error');
+  return false;
+}
+
+// ── Draft (kept on this device until "Save grades") ──
+function _geDraftStoreKey() { return 'nazareth_ge_draft_' + (currentUser ? currentUser.username : '') + '_' + (typeof ACTIVE_YEAR !== 'undefined' ? ACTIVE_YEAR : ''); }
+function geDraft() {
+  if (!window._geDraft) {
+    try { window._geDraft = JSON.parse(localStorage.getItem(_geDraftStoreKey()) || '{}') || {}; } catch (e) { window._geDraft = {}; }
+  }
+  return window._geDraft;
+}
+function geDraftPersist() { try { localStorage.setItem(_geDraftStoreKey(), JSON.stringify(geDraft())); } catch (e) {} }
+function geDraftCount() { return Object.keys(geDraft()).length; }
+// type: 'c' = Mid Term/Homework/… component, 'x' = Final Exams, 'k' = Class Score typed in directly
+function geDraftKey(type, sid, subId, term, cat) { return [type, sid, subId, term, cat || ''].join('|'); }
+function geSavedValue(type, sid, subId, term, cat) {
+  if (type === 'c') { const gc = getGradeComponent(sid, subId, term, cat); return gc ? gc.score : ''; }
+  const g = getGrade(sid, subId, term, true);
+  if (type === 'x') {
+    if (!gradeFieldSaved(g, 'examScore')) return '';
+    const max = markedOutOf('Final Exams', _studentCls(sid), term, subId);
+    return (g.examRaw !== undefined && g.examRaw !== null && (!g.examRawMax || g.examRawMax === max)) ? g.examRaw : _r1(Number(g.examScore) / gradingSetup().examScoreMax * max);
+  }
+  return gradeFieldSaved(g, 'classScore') ? g.classScore : '';
+}
+function geIsSaved(type, sid, subId, term, cat) { return String(geSavedValue(type, sid, subId, term, cat)) !== ''; }
+
+/** Typing in a Grade Entry box only updates the draft. */
+function geDraftSet(type, sid, subId, term, cat, val, inp) {
+  if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); return; }
+  const max = Number(inp && inp.max) || 100;
+  const saved = geSavedValue(type, sid, subId, term, cat);
+  const isSaved = String(saved) !== '';
+  const restore = () => { if (inp) { const d = geDraft()[geDraftKey(type, sid, subId, term, cat)]; inp.value = d !== undefined ? d : saved; geRefreshWorth(inp); } };
+  val = String(val).trim();
+  if (val !== '' && (isNaN(Number(val)) || Number(val) < 0)) { toast('⚠ Enter a number', 'error'); restore(); return; }
+  if (val !== '' && Number(val) > max) {
+    toast('⚠ ' + val + ' is more than this paper is marked out of (' + max + '). Fix the mark, or click "out of" on the column header to change it for this subject.', 'error');
+    restore(); return;
+  }
+  if (isSaved && val === '' && !canDeleteSavedGrades()) { _gradeLockRefuse('mark'); restore(); return; }
+  if (isSaved && val !== '' && Number(val) !== Number(saved) && !canEditSavedGrades()) { _gradeLockRefuse('mark'); restore(); return; }
+  const k = geDraftKey(type, sid, subId, term, cat);
+  const d = geDraft();
+  if (String(val) === String(saved)) delete d[k]; else d[k] = val;
+  geDraftPersist();
+  if (inp) {
+    inp.classList.toggle('ge-draft', d[k] !== undefined);
+    geRefreshWorth(inp);
+  }
+  geDraftBarUpdate();
+}
+function geDraftBarUpdate() {
+  const bar = document.getElementById('ge-draft-bar');
+  if (!bar) return;
+  const n = geDraftCount();
+  bar.style.display = n ? 'flex' : 'none';
+  const t = document.getElementById('ge-draft-count');
+  if (t) t.textContent = n + ' unsaved mark' + (n === 1 ? '' : 's');
+}
+
+// ── Committing a draft entry ──
+function _geCommitComponent(sid, subId, term, cat, val) {
+  const cmax = markedOutOf(cat, _studentCls(sid), term, subId);
+  if (val !== '' && Number(val) > cmax) return 'above ' + cmax;
+  const score = val === '' ? null : Math.max(0, Number(val));
+  return setGradeComponent(sid, subId, term, cat, score) === false ? 'locked' : true;
+}
+function _geCommitKG(sid, subId, term, classVal, examVal) {
+  const g = getGrade(sid, subId, term, true) || {};
+  const gs = gradingSetup(), exMax = gs.examScoreMax, rawMax = markedOutOf('Final Exams', _studentCls(sid), term, subId);
+  const field = examVal !== null ? 'examScore' : 'classScore';
+  const newVal = examVal !== null ? examVal : classVal;
+  const wasSaved = gradeFieldSaved(g, field);
+  if (wasSaved) {
+    if (newVal === '' && !canDeleteSavedGrades()) return 'locked';
+    if (newVal !== '' && !canEditSavedGrades()) return 'locked';
+  }
+  if (examVal !== null && examVal !== '' && Number(examVal) > rawMax) return 'above ' + rawMax;
+  const entered = Object.assign({}, g.entered || { classScore: gradeFieldSaved(g, 'classScore'), examScore: gradeFieldSaved(g, 'examScore') });
+  const cs = classVal !== null ? (classVal === '' ? null : Math.max(0, Math.min(gs.classScoreMax, Number(classVal)))) : (entered.classScore ? g.classScore : null);
+  const raw = examVal !== null ? (examVal === '' ? null : Math.max(0, Math.min(rawMax, Number(examVal)))) : (g.examRaw !== undefined ? g.examRaw : null);
+  const ex = examVal !== null ? (raw === null ? null : Math.round(raw / rawMax * exMax * 100) / 100) : (entered.examScore ? g.examScore : null);
+  entered[field] = newVal !== '';
+  const oldShown = geSavedValue(field === 'examScore' ? 'x' : 'k', sid, subId, term, '');
+  if (cs === null && ex === null) {
+    setGrade(sid, subId, term, null, '');
+  } else {
+    setGrade(sid, subId, term, (cs || 0) + (ex || 0), g.remarks || '', cs === null ? 0 : cs, ex === null ? 0 : ex);
+    const k = gradeKey(sid, subId, term);
+    if (db.grades && db.grades[k]) {
+      db.grades[k].entered = entered;
+      const keepRaw = examVal !== null ? raw : g.examRaw;
+      if (keepRaw !== null && keepRaw !== undefined && entered.examScore) { db.grades[k].examRaw = keepRaw; db.grades[k].examRawMax = examVal !== null ? rawMax : (g.examRawMax || rawMax); }
+    }
+  }
+  if (wasSaved) logGradeChange({ action: newVal === '' ? 'delete' : 'edit', studentId: sid, subjectId: subId, term, category: field === 'examScore' ? 'Final Exams' : 'Class Score', old: oldShown, new: newVal });
+  return true;
+}
+function geCommitDrafts(afterDraw) {
+  if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); return; }
+  const d = geDraft(), keys = Object.keys(d);
+  if (!keys.length) { toast('Nothing to save — all marks are already saved'); return; }
+  if (!confirm('Save ' + keys.length + ' mark' + (keys.length === 1 ? '' : 's') + '?\n\nOnce saved, marks are LOCKED. Only roles allowed in Settings → Grading Setup → Saved grades can change or delete them afterwards.')) return;
+  let ok = 0; const failed = [];
+  const batch = {};
+  const backup = geBackupLoad();
+  keys.forEach(k => {
+    const [type, sid, subId, term, cat] = k.split('|');
+    const val = d[k];
+    let r;
+    if (type === 'c') r = _geCommitComponent(sid, subId, term, cat, val);
+    else if (type === 'x') r = _geCommitKG(sid, subId, term, null, val);
+    else r = _geCommitKG(sid, subId, term, val, null);
+    if (r === true) { ok++; batch[k] = val; backup[k] = val; delete d[k]; } else failed.push(r);
+  });
+  geBackupSave(backup);   // kept on this device until the server confirms
+  geDraftPersist();
+  geConfirmSaved(batch);
+  if (typeof afterDraw === 'function') afterDraw();
+  geDraftBarUpdate();
+  if (failed.length) toast('✅ ' + ok + ' saved · ⚠ ' + failed.length + ' not saved (locked or above the paper total) — they are still in your draft', 'error');
+  else toast('✅ ' + ok + ' mark' + (ok === 1 ? '' : 's') + ' saved and locked');
+}
+function geDiscardDrafts(afterDraw) {
+  const n = geDraftCount();
+  if (!n) return;
+  if (!confirm('Discard ' + n + ' unsaved mark' + (n === 1 ? '' : 's') + '? This cannot be undone.')) return;
+  window._geDraft = {}; geDraftPersist();
+  if (typeof afterDraw === 'function') afterDraw();
+  geDraftBarUpdate();
+  toast('Unsaved marks discarded');
+}
+
+// ── Updating Grade Entry without redrawing ──
+// Saves and other users' updates change only the values in the boxes: the page, the scroll
+// position and the box being typed in never move.
+function geRefreshInPlace() {
+  const root = document.getElementById('ge-inner');
+  if (!root) return;
+  const d = geDraft(), active = document.activeElement;
+  root.querySelectorAll('input[data-ge]').forEach(inp => {
+    const k = inp.getAttribute('data-ge');
+    const [type, sid, subId, term, cat] = k.split('|');
+    const saved = geSavedValue(type, sid, subId, term, cat);
+    const inDraft = d[k] !== undefined;
+    if (inp !== active && !inDraft && String(inp.value) !== String(saved)) inp.value = saved;
+    inp.classList.toggle('ge-draft', inDraft);
+    const isSaved = String(saved) !== '';
+    const locked = isSaved && !canEditSavedGrades() && !canDeleteSavedGrades();
+    inp.classList.toggle('ge-locked', locked);
+    if (inp !== active) inp.disabled = locked || inp.getAttribute('data-can-edit') !== '1';
+    const ic = inp.parentElement && inp.parentElement.querySelector('.ge-lock-ic');
+    if (ic) ic.style.visibility = isSaved ? 'visible' : 'hidden';
+    const v = inp.value, max = Number(inp.max) || 100;
+    inp.classList.remove('score-a', 'score-b', 'score-c', 'score-d');
+    if (v !== '') inp.classList.add('score-' + ((gradeBandFor(Number(v) / max * 100) || { tone: 'd' }).tone));
+    geRefreshWorth(inp);
+  });
+  root.querySelectorAll('[data-ge-auto]').forEach(sp => {
+    const [sid, subId, term, cls] = sp.getAttribute('data-ge-auto').split('|');
+    const c = computedClassScore(sid, subId, term, cls);
+    const txt = c !== null ? String(c) : '—';
+    if (sp.textContent !== txt) sp.textContent = txt;
+  });
+  geDraftBarUpdate();
+  geSaveStatusRender();
+}
+function geSaveStatusText() {
+  const st = window._geSaveState;
+  if (!st) return '';
+  if (st.state === 'saving') return '⏳ Saving to server…';
+  if (st.state === 'ok') return '✅ Saved to server ' + new Date(st.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return '⚠ Not on server yet — kept on this device, retrying';
+}
+function geSaveStatusRender() {
+  const el = document.getElementById('ge-save-status');
+  if (!el) return;
+  el.textContent = geSaveStatusText();
+  const st = window._geSaveState;
+  el.style.color = !st ? 'var(--muted)' : st.state === 'ok' ? 'var(--green)' : st.state === 'saving' ? 'var(--amber)' : 'var(--red)';
+}
+// Committed marks are also kept in a backup on this device until the server confirms
+// them, then checked again a little later — nothing typed can silently disappear.
+const GE_BACKUP_KEY = () => 'nazareth_ge_backup_' + (currentUser ? currentUser.username : '') + '_' + (typeof ACTIVE_YEAR !== 'undefined' ? ACTIVE_YEAR : '');
+function geBackupLoad() { try { return JSON.parse(localStorage.getItem(GE_BACKUP_KEY()) || '{}') || {}; } catch (e) { return {}; } }
+function geBackupSave(b) { try { if (Object.keys(b).length) localStorage.setItem(GE_BACKUP_KEY(), JSON.stringify(b)); else localStorage.removeItem(GE_BACKUP_KEY()); } catch (e) {} }
+function geConfirmSaved(batch) {
+  window._geSaveState = { state: 'saving', at: Date.now() };
+  geSaveStatusRender();
+  const check = () => {
+    const pending = (typeof _pendingKeys !== 'undefined') && (_pendingKeys.has('grades') || _pendingKeys.has('gradeComponents'));
+    if (pending) { window._geSaveState = { state: 'retry', at: Date.now() }; geSaveStatusRender(); setTimeout(check, 4000); return; }
+    // Confirmed — drop these marks from the device backup
+    const b = geBackupLoad();
+    Object.keys(batch).forEach(k => { if (b[k] === batch[k]) delete b[k]; });
+    geBackupSave(b);
+    window._geSaveState = { state: 'ok', at: Date.now() };
+    geSaveStatusRender();
+  };
+  Promise.resolve(saveDb()).then(() => setTimeout(check, 300), () => setTimeout(check, 1000));
+}
+/** On opening Grade Entry: anything in the backup that the server doesn't have yet goes back into the draft. */
+function geRecoverBackup() {
+  const b = geBackupLoad(), keys = Object.keys(b);
+  if (!keys.length || !window._dbLoaded) return;
+  const d = geDraft(); let n = 0;
+  keys.forEach(k => {
+    const [type, sid, subId, term, cat] = k.split('|');
+    if (String(geSavedValue(type, sid, subId, term, cat)) === String(b[k])) { delete b[k]; return; } // server has it
+    if (d[k] === undefined) { d[k] = b[k]; n++; }
+    delete b[k];
+  });
+  geBackupSave(b); geDraftPersist();
+  if (n) toast('♻ ' + n + ' mark(s) that had not reached the server were put back in your draft — click Save grades', 'error');
+}
+
+// ── Change log of saved grades ──
+function openGradeAuditModal() {
+  let ov = document.getElementById('grade-audit-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'grade-audit-modal'; document.body.appendChild(ov); }
+  const list = (Array.isArray(db.gradeAudit) ? db.gradeAudit : []).slice().reverse().slice(0, 500);
+  const stName = id => { const s = (db.admissions || []).find(a => a.id === id); return s ? s.name + ' (' + s.cls + ')' : id; };
+  const subName = id => { const s = (typeof getSubjects === 'function' ? getSubjects() : (db.subjects || [])).find(x => x.id === id); return s ? s.name : id; };
+  const rows = list.map(e => `<tr>
+      <td style="white-space:nowrap;font-size:11.5px">${esc(new Date(e.at).toLocaleString())}</td>
+      <td>${esc(e.by)}<div style="font-size:10.5px;color:var(--muted)">${esc(e.role || '')}</div></td>
+      <td>${esc(stName(e.studentId))}</td>
+      <td>${esc(subName(e.subjectId))}<div style="font-size:10.5px;color:var(--muted)">${esc(e.category)} · ${esc(e.term)}</div></td>
+      <td style="text-align:center">${e.action === 'delete' ? '<span class="badge badge-withdrawn">Deleted</span>' : '<span class="badge badge-partial">Edited</span>'}</td>
+      <td style="text-align:center;font-weight:600">${esc(String(e.old))} → ${e.action === 'delete' ? '—' : esc(String(e.new))}</td>
+    </tr>`).join('') || '<tr><td colspan="6" class="empty-state">No saved grade has been changed or deleted yet.</td></tr>';
+  ov.innerHTML = `<div class="modal" style="width:min(900px,96vw);max-height:90vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🕘 Grade change log</span><button class="modal-close" onclick="closeModal('grade-audit-modal')">✕</button></div>
+    <div style="padding:8px 20px 0;font-size:12px;color:var(--muted)">Every change or deletion of a saved (locked) mark, newest first.</div>
+    <div style="overflow:auto;padding:12px 20px 20px"><table><thead><tr><th>When</th><th>By</th><th>Student</th><th>Subject</th><th>Action</th><th>Old → New</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+  ov.classList.add('open');
+}
+
 function gradeComponentKey(studentId, subjectId, term, category) {
   return studentId + '|' + subjectId + '|' + term + '|' + category;
 }
@@ -32328,12 +32747,22 @@ function setGradeComponent(studentId, subjectId, term, category, score) {
   }
   if (!db.gradeComponents) db.gradeComponents = {};
   const k = gradeComponentKey(studentId, subjectId, term, category);
-  if (score === '' || score === null || score === undefined) {
+  const prev = db.gradeComponents[k];
+  const clearing = (score === '' || score === null || score === undefined);
+  if (prev && prev.score !== undefined && prev.score !== null) {
+    // Saved marks are locked (see SAVED GRADES ARE LOCKED)
+    if (clearing && !canDeleteSavedGrades()) return _gradeLockRefuse('mark');
+    if (!clearing && Number(score) !== Number(prev.score) && !canEditSavedGrades()) return _gradeLockRefuse('mark');
+    if (clearing || Number(score) !== Number(prev.score)) logGradeChange({ action: clearing ? 'delete' : 'edit', studentId, subjectId, term, category, old: prev.score, new: clearing ? '' : Number(score) });
+  }
+  if (clearing) {
     delete db.gradeComponents[k];
   } else {
-    db.gradeComponents[k] = { score: Number(score), date: today(), recordedBy: currentUser ? currentUser.username : '' };
+    db.gradeComponents[k] = { score: Number(score), date: today(), recordedBy: currentUser ? currentUser.username : '',
+      savedAt: new Date().toISOString() };
   }
   saveDb();
+  return true;
 }
 // Average across every subject for one student/term/category — used for the
 // per-row summary chip when a non-"Final Exams" category is selected.
@@ -32449,11 +32878,15 @@ function renderGradeEntry() {
   const el = document.getElementById('ge-inner');
   const admitted = enrolledAdmissions(); // exclude Withdrawn / Pending
   const lockedClass = lockedClassFor();
-  let selClass = lockedClass || CLASSES[0] || '';
-  let selTerm  = TERMS[0];
-  let selCategory = 'Final Exams';
+  // Keep the teacher's place (class, term, tab) — redraws never jump back to the first class.
+  const _gs0 = window._geSel || {};
+  let selClass = lockedClass || (CLASSES.includes(_gs0.cls) ? _gs0.cls : (CLASSES[0] || ''));
+  let selTerm  = TERMS.includes(_gs0.term) ? _gs0.term : TERMS[0];
+  let selCategory = _gs0.cat || 'Final Exams';
 
+  try { geRecoverBackup(); } catch (e) { console.warn('grade backup', e); }
   function draw() {
+    window._geSel = { cls: selClass, term: selTerm, cat: selCategory };
     const canEdit = canEditCurrentPage('grades');
     const students = admitted.filter(s => s.cls === selClass);
     const subs = subjectsForClass(selClass);
@@ -32520,25 +32953,28 @@ function renderGradeEntry() {
             const computed = computedClassScore(s.id, sub.id, selTerm, selClass);
             const inputClass = computed !== null ? ('score-' + (gradeBandFor(computed / splitMax * 100) || { tone: 'd' }).tone) : '';
             return `<td style="text-align:center;padding:6px 4px">
-              <span class="ge-score-input ${inputClass}" style="display:inline-flex;align-items:center;justify-content:center;opacity:0.8;cursor:default"
+              <span class="ge-score-input ${inputClass}" data-ge-auto="${esc(s.id + '|' + sub.id + '|' + selTerm + '|' + selClass)}" data-max="${splitMax}" style="display:inline-flex;align-items:center;justify-content:center;opacity:0.8;cursor:default"
                 title="${esc(sub.name)} — Class Score, computed from ${esc(classScoreCompositionSummary(selClass) || 'the categories set in Grading Setup')}">${computed !== null ? computed : '—'}</span>
               ${computed !== null ? worthHtml(computed, splitMax) : ''}
             </td>`;
           }
           // Final Exams / Class Score — a single 0–50 input, same format either way.
-          const g = getGrade(s.id, sub.id, selTerm, true);
-          let val = g && g[kgField] !== undefined ? g[kgField] : '';
-          // Final Exams are typed as the classroom mark (out of examRawMax) and stored converted
+          // Final Exams are typed as the classroom mark (out of the paper's total) and stored converted
           const cellMax = colMax(sub);
-          if (kgField === 'examScore' && val !== '') val = (g.examRaw !== undefined && g.examRaw !== null && (!g.examRawMax || g.examRawMax === cellMax)) ? g.examRaw : _r1(Number(val) / splitMax * cellMax);
-          const inputClass = (g && g[kgField] !== undefined) ? ('score-' + (gradeBandFor(g[kgField] / splitMax * 100) || { tone: 'd' }).tone) : '';
-          const csArg = kgField === 'classScore' ? 'this.value' : 'null';
-          const exArg = kgField === 'examScore'  ? 'this.value' : 'null';
-          return `<td style="text-align:center;padding:6px 4px">
-            <input type="number" class="ge-score-input ${inputClass}"
-              min="0" max="${cellMax}" value="${val}" ${canEdit?'':'disabled'}${worthAttrs} oninput="geRefreshWorth(this)"
-              onchange="geSetScoreKG('${s.id}','${sub.id}','${selTerm}',${csArg},${exArg},this)"
-              title="${esc(sub.name)} — ${esc(catName)} (out of ${cellMax})">
+          const type = kgField === 'examScore' ? 'x' : 'k';
+          const saved = geSavedValue(type, s.id, sub.id, selTerm, '');
+          const dk = geDraftKey(type, s.id, sub.id, selTerm, '');
+          const inDraft = geDraft()[dk] !== undefined;
+          const val = inDraft ? geDraft()[dk] : saved;
+          const isLocked = String(saved) !== '' && !canEditSavedGrades() && !canDeleteSavedGrades();
+          const inputClass = val !== '' ? ('score-' + (gradeBandFor(Number(val) / cellMax * 100) || { tone: 'd' }).tone) : '';
+          return `<td style="text-align:center;padding:6px 4px;position:relative">
+            <input type="number" class="ge-score-input ${inputClass}${inDraft ? ' ge-draft' : ''}${isLocked ? ' ge-locked' : ''}"
+              data-ge="${esc(dk)}" data-can-edit="${canEdit ? 1 : 0}"
+              min="0" max="${cellMax}" value="${val}" ${canEdit && !isLocked ? '' : 'disabled'}${worthAttrs} oninput="geRefreshWorth(this)"
+              onchange="geDraftSet('${type}','${s.id}','${sub.id}','${selTerm}','',this.value,this)"
+              title="${esc(sub.name)} — ${esc(catName)} (out of ${cellMax})${String(saved) !== '' ? ' · 🔒 saved' + (isLocked ? ' — locked' : '') : ''}">
+            <span class="ge-lock-ic" title="Saved — locked" style="visibility:${String(saved) !== '' ? 'visible' : 'hidden'}">🔒</span>
             ${worthHtml(val, cellMax)}
           </td>`;
         }
@@ -32547,15 +32983,21 @@ function renderGradeEntry() {
         // Composition or Report Card Weighting, it also feeds the report card —
         // but is still typed in here exactly the same way either way.
         const gc = getGradeComponent(s.id, sub.id, selTerm, selCategory);
-        const cVal = gc ? gc.score : '';
+        const saved = gc ? gc.score : '';
+        const dk = geDraftKey('c', s.id, sub.id, selTerm, selCategory);
+        const inDraft = geDraft()[dk] !== undefined;
+        const cVal = inDraft ? geDraft()[dk] : saved;
         const catMax = colMax(sub); // this subject's own total
-        const inputClass = gc ? ('score-' + (gradeBandFor(gc.score / catMax * 100) || { tone: 'd' }).tone) : '';
-        return `<td style="text-align:center;padding:6px 4px">
-          <input type="number" class="ge-score-input ${inputClass}"
-            min="0" max="${catMax}" value="${cVal}" ${canEdit?'':'disabled'}${worthAttrs}
+        const isLocked = gc && !canEditSavedGrades() && !canDeleteSavedGrades();
+        const inputClass = cVal !== '' ? ('score-' + (gradeBandFor(Number(cVal) / catMax * 100) || { tone: 'd' }).tone) : '';
+        return `<td style="text-align:center;padding:6px 4px;position:relative">
+          <input type="number" class="ge-score-input ${inputClass}${inDraft ? ' ge-draft' : ''}${isLocked ? ' ge-locked' : ''}"
+            data-ge="${esc(dk)}" data-can-edit="${canEdit ? 1 : 0}"
+            min="0" max="${catMax}" value="${cVal}" ${canEdit && !isLocked ? '' : 'disabled'}${worthAttrs}
             oninput="geRefreshWorth(this)"
-            onchange="geSetScoreComponent('${s.id}','${sub.id}','${selTerm}','${selCategory}',this.value,this)"
-            title="${esc(sub.name)} — ${esc(catName)} (out of ${catMax})">
+            onchange="geDraftSet('c','${s.id}','${sub.id}','${selTerm}','${esc(selCategory)}',this.value,this)"
+            title="${esc(sub.name)} — ${esc(catName)} (out of ${catMax})${gc ? ' · 🔒 saved' + (isLocked ? ' — locked' : '') : ''}">
+          <span class="ge-lock-ic" title="Saved — locked" style="visibility:${gc ? 'visible' : 'hidden'}">🔒</span>
           ${worthHtml(cVal, catMax)}
         </td>`;
       }).join('');
@@ -32592,9 +33034,24 @@ function renderGradeEntry() {
           <div class="section-sub">Enter and manage student scores — ${ACTIVE_YEAR}</div>
         </div>
         <div style="display:flex;gap:8px">
-          ${canEdit ? `<button class="btn btn-outline btn-sm" onclick="geSaveAll()">💾 Save All</button>` : ''}
+          <span id="ge-save-status" style="display:inline-block;min-width:190px;text-align:right;font-size:11.5px;align-self:center;color:var(--muted)">${geSaveStatusText()}</span>
+          ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="geSaveAll()">💾 Save grades</button>` : ''}
+          ${(canEditSavedGrades() || canDeleteSavedGrades() || (currentUser && currentUser.role === 'Admin')) ? `<button class="btn btn-outline btn-sm" onclick="openGradeAuditModal()">🕘 Change log</button>` : ''}
           <button class="btn btn-outline btn-sm" onclick="printReportSmart()">🖨️ Print</button>
         </div>
+      </div>
+      <style>
+        .ge-score-input.ge-draft{background:#fff4cc !important;border-color:var(--gold) !important;box-shadow:0 0 0 2px rgba(201,162,39,.25)}
+        .ge-score-input.ge-locked{opacity:.85;cursor:not-allowed}
+        .ge-lock-ic{position:absolute;top:2px;right:6px;font-size:9px;opacity:.55;pointer-events:none}
+      </style>
+      <div id="ge-draft-bar" style="display:${geDraftCount() ? 'flex' : 'none'};align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:5;margin-bottom:12px;padding:10px 14px;border-radius:10px;background:#fff4cc;border:1px solid var(--gold)">
+        <span style="font-weight:700;color:var(--navy)">✏️ <span id="ge-draft-count">${geDraftCount()} unsaved marks</span></span>
+        <span style="font-size:11.5px;color:var(--muted)">Highlighted marks are only on this device. Finish entering, then click Save — saved marks are locked.</span>
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button class="btn btn-outline btn-sm" onclick="geDiscardDrafts(geRefreshInPlace)">✖ Discard</button>
+          ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="geSaveAll()">💾 Save grades</button>` : ''}
+        </span>
       </div>
 
       <!-- Class selector -->
@@ -32647,6 +33104,7 @@ function renderGradeEntry() {
     window.geSetClass = c => { if (lockedClass) return; selClass = c; draw(); };
     window.geSetTerm  = t => { selTerm = t; draw(); };
     window.geSetCategory = c => { selCategory = c; draw(); };
+    window._geRefreshInPlace = geRefreshInPlace;
     window.geSetScore = (sid, subId, term, val, inp) => {
       if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); preserveScroll(() => draw()); return; }
       softLocalEdit(2000);
@@ -32710,10 +33168,8 @@ function renderGradeEntry() {
       }
       toast('Saved', 'success');
     };
-    window.geSaveAll = () => {
-      if (!canEditCurrentPage('grades')) { toast('⛔ You have view-only access to Grade Entry'); return; }
-      saveDb(); toast('✅ All grades saved to cloud');
-    };
+    window.geSaveAll = () => geCommitDrafts(geRefreshInPlace);
+    window._geRedraw = draw;
   }
 
   draw();
