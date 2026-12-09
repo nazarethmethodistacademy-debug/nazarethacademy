@@ -15022,6 +15022,7 @@ const MODULE_DEFS = {
       { icon:'🌟', label:'Skills Setup',       action:'openSkillsSetupModal', adminOnly:true },
       { icon:'🎓', label:'Grading Setup',      action:'openGradingSetupModal', adminOnly:true },
       { icon:'📝', label:'Assessment Categories', action:'openGradeCatsModal', adminOnly:true },
+      { icon:'🗒️', label:'Report Card Traits & Remarks', action:'openRcTraitsSetup', adminOnly:true },
       { icon:'🏠', label:'Section/House Setup', action:'openHouseSetupModal', adminOnly:true },
       { icon:'✅', label:'Approval Workflow',  action:'openApprovalWorkflowModal', adminOnly:true },
       { icon:'🔒', label: () => isYearLocked() ? '🔓 Unlock Academic Year' : '🔒 Lock Academic Year', action:'toggleYearLock', adminOnly:true },
@@ -31014,12 +31015,13 @@ function setGrade(studentId, subjectId, term, score, remarks, classScore, examSc
 }
 
 // Classes that use the traditional bordered "Terminal Report" template
-// (digitized school printed card). Early years (Nursery / KG) use this layout
-// with Class/Exam columns and remarks. Basic 1–6 use the standard navy card
-// that shows subject codes (ENG, MATH, …) and letter grades (A+, A, B, …).
+// (digitized school printed card). KG 1, KG 2 and Basic 1–6 all use the same KG 2
+// layout: Class Score / Exam Score / Total / Position / Grade per subject, attendance,
+// promotion, attitude, conduct, interest and the teacher/headteacher remarks.
+// Nursery 1 & 2 use the same card with word remarks only (no scores).
 function usesTerminalReportTemplate(cls) {
   const c = String(cls || '').trim();
-  return c === 'Nursery 1' || c === 'Nursery 2' || c === 'KG 1' || c === 'KG 2';
+  return c === 'Nursery 1' || c === 'Nursery 2' || c === 'KG 1' || c === 'KG 2' || /^Basic\s*\d+$/i.test(c);
 }
 
 // Creche does not receive a report card at all — no academic scoring/remarks
@@ -31195,6 +31197,361 @@ function kgNextTermBegins(term) {
 // ══════════════ KG 1 / KG 2 TERMINAL REPORT (traditional bordered template) ══════════════
 // Shared by both places report cards render (the bulk Report Cards generator and the
 // Student Record's Report Card tab) so the two stay pixel-identical.
+// ══════════════ STUDENT TRAITS ON REPORT CARDS (Attitude, Conduct, Interest…) ══════════════
+// The school sets the traits and the choices for each (Report Cards → ⚙ Student Traits).
+// Teachers pick the choice that best describes each student for the term, straight on the
+// report card. Choices are stored per student per term in db.rcTraits["<id>|<term>"].
+const RC_TRAITS_DEFAULT = [
+  { key: 'attitude', label: 'Attitude', options: ['Very Hardworking', 'Hardworking', 'Punctual', 'Attentive', 'Cooperative', 'Needs Encouragement', 'Easily Distracted'] },
+  { key: 'conduct',  label: 'Conduct',  options: ['Excellent', 'Very Good', 'Good', 'Satisfactory', 'Respectful', 'Needs Improvement'] },
+  { key: 'interest', label: 'Interest', options: ['Reading', 'Mathematics', 'Science', 'Sports', 'Music', 'Art & Drawing', 'ICT', 'Dancing', 'Drama'] },
+];
+const HT_REMARKS_DEFAULT = [
+  'Excellent performance. Keep it up!',
+  'Very good work. Keep it up.',
+  'Good performance. Aim higher.',
+  'A fair performance. You can do better.',
+  'Satisfactory. More effort is needed.',
+  'Needs to work harder next term.',
+  'Promising pupil. Keep improving.',
+  'Well done. A pleasure to have in class.'
+];
+function htRemarkOptions() {
+  return (Array.isArray(db.htRemarkOptions) && db.htRemarkOptions.length) ? db.htRemarkOptions : HT_REMARKS_DEFAULT;
+}
+/** Keep only the school's choices + the one value saved for this student in a remarks/trait drop-down. */
+function _rcSelectSync(sel, value, presetList) {
+  [...sel.options].forEach(o => {
+    if (o.value === '' || o.value === '__other__' || presetList.includes(o.value) || o.value === value) return;
+    o.remove(); // an earlier typed-in entry that has since been replaced
+  });
+  if (value && ![...sel.options].some(o => o.value === value)) {
+    const o = document.createElement('option'); o.value = value; o.textContent = value;
+    sel.insertBefore(o, sel.querySelector('option[value="__other__"]'));
+  }
+  sel.value = value;
+}
+function saveHtRemarkChoice(key, value, sel) {
+  if (!currentUser || !['Admin', 'Headteacher'].includes(currentUser.role)) { toast('⛔ Only the Headteacher or Admin can set these remarks'); return; }
+  if (value === '__other__') {
+    const cur = (db.htComments || {})[key] || '';
+    const v = prompt("Type the Headteacher's remarks:", cur);
+    if (v === null) { if (sel) sel.value = cur; return; }
+    value = v.trim();
+  }
+  saveHtComment(key, value);
+  if (sel) {
+    _rcSelectSync(sel, value, htRemarkOptions());
+    const line = sel.parentElement && sel.parentElement.querySelector('.kg-rc-print-line');
+    if (line) line.innerHTML = value ? esc(value) : '&nbsp;';
+  }
+}
+// ── Nursery 1 & 2 report card: subjects broken into skills, each given a remark ──
+// Subjects come from Subject Setup (whatever is assigned to Nursery 1 / Nursery 2).
+// Only the skills each subject is broken into are stored here: db.nurserySkills[subjectId].
+// A subject with no skills gets a single remark line.
+function _nurDefaultSkills(name) {
+  if (/number|numeracy|math/i.test(name)) return ['Counting', 'Recognition', 'Writing'];
+  if (/letter|literacy|phonic/i.test(name)) return ['Reading', 'Recognition', 'Writing'];
+  return [];
+}
+function nurserySkillsFor(sub) {
+  const m = db.nurserySkills || {};
+  return Array.isArray(m[sub.id]) ? m[sub.id] : _nurDefaultSkills(sub.name || '');
+}
+function nurseryAreas(cls) {
+  return subjectsForClass(cls).map(sub => ({ id: sub.id, name: sub.name, skills: nurserySkillsFor(sub) }));
+}
+function nurseryMarkKey(area, skill) { return skill ? area + '::' + skill : area; }
+function nurseryMark(studentId, term, k, legacyK) {
+  const r = (db.nurseryMarks || {})[studentId + '|' + term];
+  if (!r) return '';
+  return r[k] || (legacyK && r[legacyK]) || '';
+}
+function nurseryRemarkOptions() {
+  if (Array.isArray(db.nurseryRemarkOptions) && db.nurseryRemarkOptions.length) return db.nurseryRemarkOptions;
+  const w = gradingSetup().bands.map(b => b.word).filter(Boolean);
+  return w.length ? w : ['Excellent', 'Very Good', 'Good', 'Fair', 'Needs Improvement'];
+}
+function saveNurseryMark(studentId, term, k, value, sel) {
+  const st = (db.admissions || []).find(a => a.id === studentId);
+  if (!canSetRcTraits(st ? st.cls : '')) { toast('⛔ You can\'t change this'); return; }
+  if (value === '__other__') {
+    const v = prompt('Type a remark:', nurseryMark(studentId, term, k));
+    if (v === null) { if (sel) sel.value = nurseryMark(studentId, term, k); return; }
+    value = v.trim();
+  }
+  if (!db.nurseryMarks || typeof db.nurseryMarks !== 'object') db.nurseryMarks = {};
+  const key = studentId + '|' + term;
+  const rec = Object.assign({}, db.nurseryMarks[key] || {});
+  if (value) rec[k] = value; else delete rec[k];
+  if (Object.keys(rec).length) db.nurseryMarks[key] = rec; else delete db.nurseryMarks[key];
+  if (sel) {
+    _rcSelectSync(sel, value, nurseryRemarkOptions());
+    const line = sel.parentElement && sel.parentElement.querySelector('.kg-rc-print-line');
+    if (line) line.innerHTML = value ? esc(value) : '<span class="kg-rc-dots" style="min-width:160px"></span>';
+  }
+  saveDb();
+}
+function nurseryTableHtml(s, term) {
+  const canEdit = canSetRcTraits(s.cls);
+  const opts = nurseryRemarkOptions();
+  const cell = (k, legacyK) => {
+    const val = nurseryMark(s.id, term, k, legacyK);
+    const printed = val ? esc(val) : '<span class="kg-rc-dots" style="min-width:160px"></span>';
+    if (!canEdit) return printed;
+    const o = opts.slice(); if (val && !o.includes(val)) o.push(val);
+    return `<select class="kg-rc-edit" style="min-width:170px;border:1px dashed #999;border-radius:4px;padding:2px 6px;font-size:11.5px;font-family:inherit"
+        data-k="${esc(k)}" onchange="saveNurseryMark('${esc(s.id)}','${esc(term)}',this.dataset.k,this.value,this)">
+        <option value="">— Select —</option>
+        ${o.map(x => `<option value="${esc(x)}" ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+        <option value="__other__">✏️ Other (type your own)…</option>
+      </select><span class="kg-rc-print-line">${printed}</span>`;
+  };
+  const areas = nurseryAreas(s.cls);
+  const rows = areas.map(a => {
+    const skills = (a.skills || []).filter(Boolean);
+    if (!skills.length) return `<tr><td class="kg-rc-subject">${esc(a.name)}</td><td></td><td style="text-align:left">${cell(nurseryMarkKey(a.id), nurseryMarkKey(a.name))}</td></tr>`;
+    return skills.map((sk, i) => `<tr>
+        ${i === 0 ? `<td class="kg-rc-subject" rowspan="${skills.length}" style="vertical-align:middle">${esc(a.name)}</td>` : ''}
+        <td style="text-align:left;padding:10px 8px">${esc(sk)}</td>
+        <td style="text-align:left">${cell(nurseryMarkKey(a.id, sk), nurseryMarkKey(a.name, sk))}</td>
+      </tr>`).join('');
+  }).join('') || `<tr><td colspan="3" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)} — add them in Academic → Subjects</td></tr>`;
+  return `<table class="kg-rc-table">
+      <thead><tr><th colspan="3" style="text-align:left">SUBJECT:</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function rcTraitParams() {
+  return (Array.isArray(db.rcTraitParams) && db.rcTraitParams.length) ? db.rcTraitParams : RC_TRAITS_DEFAULT;
+}
+function rcTraitValue(studentId, term, key) {
+  const r = (db.rcTraits || {})[studentId + '|' + term];
+  return r && r[key] ? r[key] : '';
+}
+function canSetRcTraits(cls) {
+  if (!currentUser) return false;
+  const r = currentUser.role;
+  if (r === 'Admin' || r === 'Headteacher') return true;
+  if (r === 'Teacher' || r === 'Class Teacher') { const lc = lockedClassFor(); return !lc || lc === cls; }
+  return false;
+}
+function saveRcTrait(studentId, term, key, value, sel) {
+  const st = (db.admissions || []).find(a => a.id === studentId);
+  if (!canSetRcTraits(st ? st.cls : '')) { toast('⛔ You can\'t change this'); return; }
+  if (value === '__other__') {
+    const v = prompt('Type a description:');
+    if (!v || !v.trim()) { if (sel) sel.value = rcTraitValue(studentId, term, key); return; }
+    value = v.trim();
+  }
+  if (!db.rcTraits || typeof db.rcTraits !== 'object') db.rcTraits = {};
+  const k = studentId + '|' + term;
+  const rec = Object.assign({}, db.rcTraits[k] || {});
+  if (value) rec[key] = value; else delete rec[key];
+  if (Object.keys(rec).length) db.rcTraits[k] = rec; else delete db.rcTraits[k];
+  // keep the printed text in step without redrawing the card
+  if (sel) {
+    const line = sel.parentElement && sel.parentElement.querySelector('.kg-rc-print-line');
+    if (line) line.innerHTML = value ? esc(value) : '<span class="kg-rc-dots"></span>';
+    const p = rcTraitParams().find(x => x.key === key);
+    _rcSelectSync(sel, value, p ? (p.options || []) : []);
+  }
+  saveDb();
+}
+function rcTraitsHtml(s, term) {
+  const canEdit = canSetRcTraits(s.cls);
+  return rcTraitParams().map(p => {
+    const val = rcTraitValue(s.id, term, p.key);
+    const printed = val ? esc(val) : '<span class="kg-rc-dots"></span>';
+    if (!canEdit) return `<div class="kg-rc-field"><b>${esc(p.label)}:</b> ${printed}</div>`;
+    const opts = (p.options || []).slice();
+    if (val && !opts.includes(val)) opts.push(val);
+    return `<div class="kg-rc-field"><b>${esc(p.label)}:</b>
+      <select class="kg-rc-edit" style="min-width:240px;border:1px dashed #999;border-radius:4px;padding:3px 6px;font-size:11.5px;font-family:inherit;margin-left:4px"
+        onchange="saveRcTrait('${esc(s.id)}','${esc(term)}','${esc(p.key)}',this.value,this)">
+        <option value="">— Select —</option>
+        ${opts.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        <option value="__other__">✏️ Other (type your own)…</option>
+      </select>
+      <span class="kg-rc-print-line">${printed}</span>
+    </div>`;
+  }).join('');
+}
+
+// ── Setup: add / rename / remove traits and their choices ──
+let _rcTraitDraft = null;
+let _htRemarkDraft = null, _rcRenames = [], _nurDraft = null, _nurRemDraft = null;
+function openRcTraitsSetup() {
+  _rcRenames = [];
+  // every subject taught in Nursery 1 or Nursery 2, from Subject Setup
+  _nurDraft = getSubjects().filter(sub => (sub.classes || []).some(c => /^Nursery\s*\d/i.test(c)))
+    .map(sub => ({ id: sub.id, name: sub.name, classes: (sub.classes || []).filter(c => /^Nursery\s*\d/i.test(c)), skills: nurserySkillsFor(sub).slice() }));
+  _nurRemDraft = nurseryRemarkOptions().slice();
+  if (!currentUser || !['Admin', 'Headteacher'].includes(currentUser.role)) { toast('⛔ Only Admin or Headteacher can change the student traits'); return; }
+  _rcTraitDraft = JSON.parse(JSON.stringify(rcTraitParams()));
+  _htRemarkDraft = htRemarkOptions().slice();
+  let ov = document.getElementById('rc-traits-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'rc-traits-modal'; document.body.appendChild(ov); }
+  drawRcTraitsSetup();
+  ov.classList.add('open');
+}
+function drawRcTraitsSetup() {
+  const ov = document.getElementById('rc-traits-modal');
+  if (!ov || !_rcTraitDraft) return;
+  const inp = 'style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12.5px"';
+  const blocks = _rcTraitDraft.map((p, i) => `
+    <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px;background:var(--cream2)">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+        <input type="text" value="${esc(p.label)}" maxlength="40" style="flex:1;font-weight:700;padding:5px 8px;border:1px solid var(--border);border-radius:6px" onchange="rcTraitSet(${i},'label',this.value)">
+        <button class="btn btn-sm btn-outline" ${i === 0 ? 'disabled' : ''} onclick="rcTraitMove(${i},-1)" title="Move up">↑</button>
+        <button class="btn btn-sm btn-outline" ${i === _rcTraitDraft.length - 1 ? 'disabled' : ''} onclick="rcTraitMove(${i},1)" title="Move down">↓</button>
+        <button class="btn btn-sm btn-danger" onclick="rcTraitRemove(${i})">🗑️ Remove</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Choices teachers can pick — edit any line in place, 🗑️ to delete</div>
+      ${rcChoiceListHtml(i)}
+    </div>`).join('');
+  ov.innerHTML = `<div class="modal" style="width:min(640px,96vw);max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">⚙ Student Traits & Remarks</span><button class="modal-close" onclick="closeModal('rc-traits-modal')">✕</button></div>
+    <div style="padding:10px 20px 0;font-size:12px;color:var(--muted);line-height:1.5">These appear on every report card (KG and Basic). Teachers choose the option that best describes each student, or type their own.</div>
+    <div style="overflow:auto;padding:14px 20px">${blocks || '<div class="empty-state">No traits — add one below.</div>'}
+      <button class="btn btn-outline btn-sm" onclick="rcTraitAdd()">+ Add trait</button>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:16px;background:var(--cream2)">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:4px">Headteacher's Remarks — choices</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">The Headteacher picks one for each student, or types their own. Edit any line in place, 🗑️ to delete.</div>
+        ${rcChoiceListHtml('ht')}
+      </div>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:16px;background:var(--cream2)">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:4px">🧸 Nursery 1 & 2 report card — skills for each subject</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:8px">The subjects are the ones assigned to Nursery 1 / Nursery 2 in
+          <a href="#" onclick="closeModal('rc-traits-modal');navigate('subjects');return false" style="color:var(--gold)">Academic → Subjects</a> — add, rename or remove subjects there.
+          Here you can split a subject into skills (e.g. Numbers → Counting, Recognition, Writing). A subject with no skills gets a single remark line.</div>
+        ${(_nurDraft || []).map((a, i) => `<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--white)">
+          <div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px">
+            <b style="color:var(--navy)">${esc(a.name)}</b><span style="font-size:10.5px;color:var(--muted)">${esc(a.classes.join(', '))}</span>
+          </div>
+          <div style="font-size:10.5px;color:var(--muted);margin:0 0 4px 26px">Skills${a.skills.length ? '' : ' — none (one remark for the whole subject)'}</div>
+          ${rcChoiceListHtml('n' + i)}
+        </div>`).join('') || `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">No subjects are assigned to Nursery 1 or Nursery 2 yet — add them in Academic → Subjects.</div>`}
+        <div style="font-weight:700;color:var(--navy);margin:14px 0 4px">Nursery remarks — choices</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">What teachers pick for each skill. Also printed as the Remarks Key.</div>
+        ${rcChoiceListHtml('nr')}
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--border)">
+      <button class="btn btn-outline" onclick="if(confirm('Reset to Attitude, Conduct and Interest and the default Headteacher remarks?')){_rcTraitDraft=JSON.parse(JSON.stringify(RC_TRAITS_DEFAULT));_htRemarkDraft=HT_REMARKS_DEFAULT.slice();drawRcTraitsSetup();}">↺ Reset to defaults</button>
+      <span style="display:flex;gap:8px"><button class="btn btn-outline" onclick="closeModal('rc-traits-modal')">Cancel</button><button class="btn btn-primary" onclick="rcTraitSave()">💾 Save</button></span>
+    </div>
+  </div>`;
+}
+// ── one list of choices: each line can be edited in place, deleted, or added to ──
+function _rcList(id) {
+  if (id === 'ht') return _htRemarkDraft;
+  if (id === 'nr') return _nurRemDraft;
+  if (String(id).charAt(0) === 'n') { const a = _nurDraft[Number(String(id).slice(1))]; return a ? (a.skills || (a.skills = [])) : null; }
+  return (_rcTraitDraft[id] || {}).options || (_rcTraitDraft[id].options = []);
+}
+function rcChoiceListHtml(id) {
+  const list = _rcList(id) || [];
+  const rows = list.map((o, j) => `<div style="display:flex;gap:6px;align-items:center;margin-bottom:5px">
+      <span style="width:20px;text-align:right;font-size:11px;color:var(--muted)">${j + 1}.</span>
+      <input type="text" value="${esc(o)}" maxlength="200" title="Click to edit" style="flex:1;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12.5px;background:var(--white)" onchange="rcChoiceEdit('${id}',${j},this.value)">
+      <button class="btn btn-sm btn-outline" ${j === 0 ? 'disabled' : ''} onclick="rcChoiceMove('${id}',${j},-1)" title="Move up">↑</button>
+      <button class="btn btn-sm btn-outline" ${j === list.length - 1 ? 'disabled' : ''} onclick="rcChoiceMove('${id}',${j},1)" title="Move down">↓</button>
+      <button class="btn btn-sm btn-danger" onclick="rcChoiceDelete('${id}',${j})" title="Delete this choice">🗑️</button>
+    </div>`).join('') || '<div style="font-size:12px;color:var(--muted);margin-bottom:6px">No choices yet.</div>';
+  return rows + `<div style="display:flex;gap:6px;margin-top:6px">
+      <input type="text" id="rc-new-${id}" maxlength="200" placeholder="New choice…" style="flex:1;padding:5px 8px;border:1px dashed var(--border);border-radius:6px;font-family:inherit;font-size:12.5px"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();rcChoiceAdd('${id}');}">
+      <button class="btn btn-sm btn-outline" onclick="rcChoiceAdd('${id}')">+ Add</button>
+    </div>`;
+}
+function rcChoiceEdit(id, j, v) {
+  const list = _rcList(id); v = String(v).trim();
+  if (!list || list[j] === undefined) return;
+  if (!v) { toast('⚠ A choice can\'t be empty — use 🗑️ to delete it'); drawRcTraitsSetup(); return; }
+  if (list.some((x, k) => k !== j && x === v)) { toast('⚠ "' + v + '" is already in the list'); drawRcTraitsSetup(); return; }
+  if (list[j] !== v) _rcRenames.push({ id, key: (id === 'ht' || String(id).charAt(0) === 'n') ? id : _rcTraitDraft[id].key, from: list[j], to: v });
+  list[j] = v;
+}
+function rcChoiceDelete(id, j) {
+  const list = _rcList(id); if (!list) return;
+  if (!confirm('Delete "' + list[j] + '" from the list?\n\nStudents who already have it keep it on their report card; it just can\'t be picked any more.')) return;
+  list.splice(j, 1); drawRcTraitsSetup();
+}
+function rcChoiceAdd(id) {
+  const el = document.getElementById('rc-new-' + id); const v = el ? el.value.trim() : '';
+  if (!v) return;
+  const list = _rcList(id);
+  if (list.includes(v)) { toast('⚠ "' + v + '" is already in the list'); return; }
+  list.push(v); drawRcTraitsSetup();
+  setTimeout(() => { const n = document.getElementById('rc-new-' + id); if (n) n.focus(); }, 0);
+}
+function rcChoiceMove(id, j, d) {
+  const list = _rcList(id); const k = j + d; if (!list || k < 0 || k >= list.length) return;
+  [list[j], list[k]] = [list[k], list[j]]; drawRcTraitsSetup();
+}
+function rcTraitSet(i, field, v) {
+  if (!_rcTraitDraft[i]) return;
+  if (field === 'options') _rcTraitDraft[i].options = String(v).split('\n').map(x => x.trim()).filter(Boolean).filter((x, j, a) => a.indexOf(x) === j);
+  else _rcTraitDraft[i].label = String(v).trim();
+}
+function rcTraitAdd() {
+  const label = prompt('Name of the new trait (e.g. Punctuality, Neatness, Leadership):');
+  if (!label || !label.trim()) return;
+  let key = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'trait';
+  while (_rcTraitDraft.some(p => p.key === key)) key += '_2';
+  _rcTraitDraft.push({ key, label: label.trim(), options: ['Excellent', 'Very Good', 'Good', 'Fair', 'Needs Improvement'] });
+  drawRcTraitsSetup();
+}
+function rcTraitRemove(i) {
+  const p = _rcTraitDraft[i];
+  if (!p || !confirm('Remove "' + p.label + '" from report cards? Choices already made for it stay stored but will no longer show.')) return;
+  _rcTraitDraft.splice(i, 1); drawRcTraitsSetup();
+}
+function rcTraitMove(i, d) {
+  const j = i + d; if (j < 0 || j >= _rcTraitDraft.length) return;
+  [_rcTraitDraft[i], _rcTraitDraft[j]] = [_rcTraitDraft[j], _rcTraitDraft[i]]; drawRcTraitsSetup();
+}
+function rcTraitSave() {
+  for (const p of _rcTraitDraft) {
+    if (!p.label) { toast('⚠ Every trait needs a name', 'error'); return; }
+    if (!(p.options || []).length) { toast('⚠ Give "' + p.label + '" at least one choice', 'error'); return; }
+  }
+  db.rcTraitParams = JSON.parse(JSON.stringify(_rcTraitDraft));
+  if (_htRemarkDraft) {
+    if (!_htRemarkDraft.length) { toast("⚠ Give the Headteacher's Remarks at least one choice", 'error'); return; }
+    db.htRemarkOptions = _htRemarkDraft.slice();
+  }
+  if (_nurDraft) {
+    if (!(_nurRemDraft || []).length) { toast('⚠ Give the Nursery remarks at least one choice', 'error'); return; }
+    if (!db.nurserySkills || typeof db.nurserySkills !== 'object') db.nurserySkills = {};
+    _nurDraft.forEach(a => { db.nurserySkills[a.id] = (a.skills || []).slice(); });
+    db.nurseryRemarkOptions = _nurRemDraft.slice();
+  }
+  // An edited choice is updated on every report card that already uses it
+  let changed = 0;
+  _rcRenames.forEach(r => {
+    if (r.id === 'nr') {
+      Object.values(db.nurseryMarks || {}).forEach(rec => Object.keys(rec).forEach(k => { if (rec[k] === r.from) { rec[k] = r.to; changed++; } }));
+    } else if (String(r.id).charAt(0) === 'n') {
+      const a = _nurDraft[Number(String(r.id).slice(1))];
+      if (a) Object.values(db.nurseryMarks || {}).forEach(rec => { const o = a.id + '::' + r.from; if (rec[o] !== undefined) { rec[a.id + '::' + r.to] = rec[o]; delete rec[o]; changed++; } });
+    } else if (r.id === 'ht') {
+      Object.keys(db.htComments || {}).forEach(k => { if (db.htComments[k] === r.from) { db.htComments[k] = r.to; changed++; } });
+    } else {
+      Object.keys(db.rcTraits || {}).forEach(k => { const rec = db.rcTraits[k]; if (rec && rec[r.key] === r.from) { rec[r.key] = r.to; changed++; } });
+    }
+  });
+  _rcRenames = [];
+  if (changed) toast('✏️ Updated ' + changed + ' report card entr' + (changed === 1 ? 'y' : 'ies') + ' to the new wording');
+  saveDb();
+  closeModal('rc-traits-modal');
+  try { renderReportCard(); } catch (e) {}
+  toast('✅ Student traits saved');
+}
+
 function renderKGReportCard(s, term, opts) {
   opts = opts || {};
   const isNursery = (s.cls === 'Nursery 1' || s.cls === 'Nursery 2');
@@ -31254,7 +31611,13 @@ function renderKGReportCard(s, term, opts) {
 
   const htCommentLine = canEditHt
     ? `<div class="kg-rc-field"><b>Headteacher's Remarks:</b>
-        <textarea class="kg-rc-edit" style="width:100%;min-height:32px;border:1px dashed #999;border-radius:4px;padding:4px 6px;font-size:11px;font-family:inherit;margin-top:4px" placeholder="Enter headteacher's remarks…" onblur="saveHtComment('${htKey}', this.value)">${esc(htText)}</textarea>
+        ${(() => { const opts = htRemarkOptions().slice(); if (htText && !opts.includes(htText)) opts.push(htText);
+          return `<select class="kg-rc-edit" style="min-width:320px;max-width:100%;border:1px dashed #999;border-radius:4px;padding:3px 6px;font-size:11.5px;font-family:inherit;margin-left:4px"
+            onchange="saveHtRemarkChoice('${htKey}', this.value, this)">
+            <option value="">— Select —</option>
+            ${opts.map(o => `<option value="${esc(o)}" ${o === htText ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            <option value="__other__">✏️ Other (type your own)…</option>
+          </select>`; })()}
         <span class="kg-rc-print-line">${htText ? esc(htText) : '&nbsp;'}</span>
        </div>`
     : `<div class="kg-rc-field"><b>Headteacher's Remarks:</b> ${htText ? esc(htText) : '<span class="kg-rc-dots"></span>'}</div>`;
@@ -31288,7 +31651,7 @@ function renderKGReportCard(s, term, opts) {
         ${isNursery ? '' : `<span><b>Overall Position:</b> ${overallPos !== null ? ordinal(overallPos) + ' out of ' + totalStudents : '<span class="kg-rc-dots"></span>'}</span>`}
       </div>
 
-      <table class="kg-rc-table">
+      ${isNursery ? nurseryTableHtml(s, term) : `<table class="kg-rc-table">
         <thead>
           <tr>
             ${isNursery
@@ -31297,24 +31660,22 @@ function renderKGReportCard(s, term, opts) {
           </tr>
         </thead>
         <tbody>${tableRows}</tbody>
-      </table>
+      </table>`}
 
       <div class="kg-rc-bottom-row">
         <span><b>Attendance:</b> ${att.present} Out of ${att.total || '_______'}</span>
         <span><b>Promoted To:</b> ${promotedTo || '<span class="kg-rc-dots"></span>'}</span>
       </div>
 
-      <div class="kg-rc-field"><b>Attitude:</b> <span class="kg-rc-dots"></span></div>
-      <div class="kg-rc-field"><b>Conduct:</b> <span class="kg-rc-dots"></span></div>
-      <div class="kg-rc-field"><b>Interest:</b> <span class="kg-rc-dots"></span></div>
-      <div class="kg-rc-field"><b>Class Teacher's Remarks:</b> ${esc(remark)}</div>
+      ${rcTraitsHtml(s, term)}
+      <div class="kg-rc-field"><b>Class Teacher's Remarks:</b> ${isNursery && avgScore === null ? '<span class="kg-rc-dots"></span>' : esc(remark)}</div>
       <div class="kg-rc-field"><b>Class Teacher's Signature:</b> <span class="kg-rc-dots"></span></div>
       ${htCommentLine}
       <div class="kg-rc-field"><b>Headteacher's Signature:</b> <span class="kg-rc-dots"></span></div>
 
       <div class="kg-rc-grading-box">
         ${isNursery
-          ? 'Remarks Key: ' + gradingRemarkKeyText()
+          ? 'Remarks Key: ' + nurseryRemarkOptions().map(esc).join(' · ')
           : 'Grading Scheme: ' + gradingKeyText()}
       </div>
     </div>`;
@@ -39090,6 +39451,7 @@ function renderReportCard() {
       <div class="section-header">
         <div><div class="section-title">Report Cards</div><div class="section-sub">Academic performance — ${ACTIVE_YEAR} · <a href="#" onclick="navigate('grades')" style="color:var(--gold)">Enter grades →</a></div></div>
         <div style="display:flex;gap:8px">
+          ${currentUser && ['Admin', 'Headteacher'].includes(currentUser.role) ? `<button class="btn btn-outline btn-sm" onclick="openRcTraitsSetup()">⚙ Traits & Remarks</button>` : ''}
           <button class="btn btn-outline btn-sm" onclick="exportReportCardsPDF()">📄 Export PDF</button>
           <button class="btn btn-outline btn-sm" onclick="printReportSmart()">🖨️ Print</button>
         </div>
