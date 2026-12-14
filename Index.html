@@ -11294,16 +11294,25 @@ function gsLockToggle(kind, role, on) {
 function gsLockPanelHtml(d) {
   const l = d.gradeLock || gradeLockPerms();
   const roles = ['Admin'].concat(typeof ACL_ROLES !== 'undefined' ? ACL_ROLES : ['Bursar', 'Secretary', 'Headteacher', 'Teacher', 'Class Teacher']);
+  const box = (kind, v) => `<td style="text-align:center"><input type="checkbox" ${(l[kind] || []).includes(v) ? 'checked' : ''} onchange="gsLockToggle('${kind}',this.dataset.v,this.checked)" data-v="${esc(v)}"></td>`;
   const rows = roles.map(r => `<tr>
     <td style="padding:6px 12px;color:var(--navy);font-weight:500">${esc(r)}</td>
-    <td style="text-align:center"><input type="checkbox" ${l.edit.includes(r) ? 'checked' : ''} onchange="gsLockToggle('edit','${esc(r)}',this.checked)"></td>
-    <td style="text-align:center"><input type="checkbox" ${l.delete.includes(r) ? 'checked' : ''} onchange="gsLockToggle('delete','${esc(r)}',this.checked)"></td>
+    ${box('edit', r)}${box('delete', r)}${box('bulk', r)}
+  </tr>`).join('');
+  const users = (db.users || []).filter(u => u && u.username);
+  const urows = users.map(u => `<tr>
+    <td style="padding:6px 12px;color:var(--navy)">${esc(u.username)} <span style="font-size:10.5px;color:var(--muted)">${esc(u.role || '')}</span></td>
+    ${box('editUsers', u.username)}${box('deleteUsers', u.username)}${box('bulkUsers', u.username)}
   </tr>`).join('');
   return `<div style="margin-bottom:18px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--cream2)">
     <div style="font-weight:700;color:var(--navy);margin-bottom:4px">🔒 Saved grades</div>
     <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">On Grade Entry, marks stay as a draft until the teacher clicks <b>Save grades</b>. Saved marks are locked for everyone except the roles ticked here.
-      Every change or deletion is recorded in the <b>Change log</b> on Grade Entry. Untick every role to lock saved grades completely.</div>
-    <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Role</th><th style="text-align:center">Can edit saved grades</th><th style="text-align:center">Can delete saved grades</th></tr></thead><tbody>${rows}</tbody></table>
+      Every change or deletion is recorded in the <b>Change log</b> on Grade Entry. <b>Bulk delete</b> lets someone clear many marks at once on Grade Entry. Untick everything to lock saved grades completely.</div>
+    <table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">Role</th><th style="text-align:center">Edit saved grades</th><th style="text-align:center">Delete saved grades</th><th style="text-align:center">Bulk delete</th></tr></thead><tbody>${rows}</tbody></table>
+    <div style="font-weight:600;color:var(--navy);margin:14px 0 4px">Individual users</div>
+    <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">Give access to particular people without giving it to their whole role. A user has access if either their role or their own name is ticked.</div>
+    ${users.length ? `<div style="max-height:260px;overflow:auto;border-radius:8px"><table style="background:var(--white);border-radius:8px"><thead><tr><th style="padding-left:12px">User</th><th style="text-align:center">Edit saved grades</th><th style="text-align:center">Delete saved grades</th><th style="text-align:center">Bulk delete</th></tr></thead><tbody>${urows}</tbody></table></div>`
+      : '<div style="font-size:12px;color:var(--muted)">No user accounts yet — add them in Settings → Users.</div>'}
   </div>`;
 }
 function gscPanelHtml(d) {
@@ -32929,12 +32938,23 @@ function setSubjectMarkedOutOf(cls, term, catKey, subjectId, subjectName) {
 // the teacher clicks "Save grades". Once saved, a mark is locked: nobody can change or
 // clear it unless their role is allowed in Settings → Grading Setup → "Saved grades".
 // Every change to a saved mark is written to the grade change log.
+// Permissions can be given to whole roles and/or to named users (Settings → Grading Setup → Saved grades).
 function gradeLockPerms() {
   const g = (db.gradeLock && typeof db.gradeLock === 'object') ? db.gradeLock : {};
-  return { edit: Array.isArray(g.edit) ? g.edit : ['Admin'], delete: Array.isArray(g.delete) ? g.delete : ['Admin'] };
+  const arr = (v, d) => Array.isArray(v) ? v : d;
+  return {
+    edit: arr(g.edit, ['Admin']), delete: arr(g.delete, ['Admin']), bulk: arr(g.bulk, ['Admin']),
+    editUsers: arr(g.editUsers, []), deleteUsers: arr(g.deleteUsers, []), bulkUsers: arr(g.bulkUsers, [])
+  };
 }
-function canEditSavedGrades()   { return !!(currentUser && gradeLockPerms().edit.includes(currentUser.role)); }
-function canDeleteSavedGrades() { return !!(currentUser && gradeLockPerms().delete.includes(currentUser.role)); }
+function _glAllowed(kind) {
+  if (!currentUser) return false;
+  const p = gradeLockPerms(), me = String(currentUser.username || '').toLowerCase();
+  return p[kind].includes(currentUser.role) || p[kind + 'Users'].some(u => String(u).toLowerCase() === me);
+}
+function canEditSavedGrades()   { return _glAllowed('edit'); }
+function canDeleteSavedGrades() { return _glAllowed('delete') || (!!window._geBulkDeleting && _glAllowed('bulk')); }
+function canBulkDeleteGrades()  { return _glAllowed('bulk'); }
 // Was this field of a db.grades record actually entered? (Older records padded the other half with 0.)
 function gradeFieldSaved(g, f) {
   if (!g) return false;
@@ -33169,6 +33189,106 @@ function geRecoverBackup() {
   });
   geBackupSave(b); geDraftPersist();
   if (n) toast('♻ ' + n + ' mark(s) that had not reached the server were put back in your draft — click Save grades', 'error');
+}
+
+// ── Bulk delete on Grade Entry ──
+// Deletes SAVED marks for the class, term and tab on screen — every subject and student,
+// or just the ones ticked. Needs "Can delete saved grades" (Settings → Grading Setup), and
+// every mark removed is written to the grade change log.
+function _geMarkCells(sid, sub, term, cat, cls) {
+  // the saved values one mark on this tab is made of: [{ kind, cat }]
+  if (cat === 'Final Exams') {
+    const skills = isNurseryClass(cls) ? nurserySkillsFor(sub).filter(Boolean) : [];
+    const out = skills.map(sk => ({ kind: 'c', cat: NUR_SKILL_PREFIX + sk })).filter(c => getGradeComponent(sid, sub.id, term, c.cat));
+    if (geIsSaved('x', sid, sub.id, term, '')) out.push({ kind: 'x', cat: '' });
+    return out;
+  }
+  if (cat === 'Class Score') return geIsSaved('k', sid, sub.id, term, '') ? [{ kind: 'k', cat: '' }] : [];
+  return getGradeComponent(sid, sub.id, term, cat) ? [{ kind: 'c', cat }] : [];
+}
+function openGeBulkDelete() {
+  if (!canBulkDeleteGrades()) { toast('⛔ You don\'t have Bulk delete access — an Admin can give it in Settings → Grading Setup → Saved grades', 'error'); return; }
+  const sel = window._geSel || {};
+  const cls = sel.cls, term = sel.term, cat = sel.cat;
+  if (!cls || !term || !cat) return;
+  if (cat === 'Class Score' && gradingSetup().classScoreComposition.enabled) {
+    toast('Class Score is worked out from its parts — delete the Mid Term / Homework / Classwork / Project Work marks instead', 'error'); return;
+  }
+  const students = enrolledAdmissions().filter(s => s.cls === cls);
+  const subs = subjectsForClass(cls);
+  let ov = document.getElementById('ge-bulkdel-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'ge-bulkdel-modal'; document.body.appendChild(ov); }
+  const chk = (name, val, label, extra) => `<label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:400;cursor:pointer;padding:2px 0">
+      <input type="checkbox" name="${name}" value="${esc(val)}" checked onchange="geBulkCount()"> ${label}${extra || ''}</label>`;
+  ov.innerHTML = `<div class="modal" style="width:min(720px,96vw);max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🗑️ Bulk delete marks</span><button class="modal-close" onclick="closeModal('ge-bulkdel-modal')">✕</button></div>
+    <div style="padding:10px 20px 0;font-size:12.5px;color:var(--navy)"><b>${esc(cls)}</b> · ${esc(term)} · <b>${esc(cat)}</b>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Only these marks are affected. Untick anything you want to keep.</div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;overflow:auto;padding:12px 20px">
+      <div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:12.5px">Subjects</b>
+          <span style="font-size:11px"><a href="#" onclick="geBulkAll('gbd-sub',true);return false">All</a> · <a href="#" onclick="geBulkAll('gbd-sub',false);return false">None</a></span></div>
+        ${subs.map(x => chk('gbd-sub', x.id, esc(x.name))).join('') || '<div style="color:var(--muted);font-size:12px">No subjects</div>'}</div>
+      <div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b style="font-size:12.5px">Students</b>
+          <span style="font-size:11px"><a href="#" onclick="geBulkAll('gbd-st',true);return false">All</a> · <a href="#" onclick="geBulkAll('gbd-st',false);return false">None</a></span></div>
+        ${students.map(x => chk('gbd-st', x.id, esc(x.name), ` <span style="font-size:10.5px;color:var(--muted)">${esc(x.id)}</span>`)).join('') || '<div style="color:var(--muted);font-size:12px">No students</div>'}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid var(--border)">
+      <span id="gbd-count" style="font-size:12.5px;font-weight:600"></span>
+      <span style="margin-left:auto;display:flex;gap:8px">
+        <button class="btn btn-outline" onclick="closeModal('ge-bulkdel-modal')">Cancel</button>
+        <button class="btn btn-danger" id="gbd-go" onclick="geBulkDeleteRun()">🗑️ Delete marks</button>
+      </span>
+    </div>
+  </div>`;
+  window._gbd = { cls, term, cat, students, subs };
+  ov.classList.add('open');
+  geBulkCount();
+}
+function geBulkAll(name, on) { document.querySelectorAll('#ge-bulkdel-modal input[name="' + name + '"]').forEach(c => { c.checked = on; }); geBulkCount(); }
+function _geBulkTargets() {
+  const g = window._gbd; if (!g) return [];
+  const pick = n => new Set([...document.querySelectorAll('#ge-bulkdel-modal input[name="' + n + '"]:checked')].map(c => c.value));
+  const subIds = pick('gbd-sub'), stIds = pick('gbd-st');
+  const out = [];
+  g.students.filter(st => stIds.has(st.id)).forEach(st => g.subs.filter(x => subIds.has(x.id)).forEach(sub => {
+    const cells = _geMarkCells(st.id, sub, g.term, g.cat, g.cls);
+    if (cells.length) out.push({ st, sub, cells });
+  }));
+  return out;
+}
+function geBulkCount() {
+  const t = _geBulkTargets(), el = document.getElementById('gbd-count'), btn = document.getElementById('gbd-go');
+  if (el) el.textContent = t.length ? t.length + ' saved mark' + (t.length === 1 ? '' : 's') + ' will be deleted' : 'No saved marks in this selection';
+  if (btn) btn.disabled = !t.length;
+}
+function geBulkDeleteRun() {
+  const g = window._gbd; if (!g) return;
+  if (!canBulkDeleteGrades()) { toast('⛔ You don\'t have Bulk delete access', 'error'); return; }
+  const t = _geBulkTargets(); if (!t.length) return;
+  const typed = prompt('This permanently deletes ' + t.length + ' saved mark' + (t.length === 1 ? '' : 's') + ' (' + g.cat + ', ' + g.cls + ', ' + g.term + ').\n\nType DELETE to confirm:');
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== 'DELETE') { toast('Not deleted — you need to type DELETE'); return; }
+  let done = 0, failed = 0;
+  const d = geDraft();
+  window._geBulkDeleting = true; // Bulk delete access covers these deletions
+  t.forEach(({ st, sub, cells }) => {
+    let ok = true;
+    cells.forEach(c => {
+      let r;
+      if (c.kind === 'c') r = setGradeComponent(st.id, sub.id, g.term, c.cat, null);
+      else if (c.kind === 'x') r = _geCommitKG(st.id, sub.id, g.term, null, '');
+      else r = _geCommitKG(st.id, sub.id, g.term, '', null);
+      if (r !== true) ok = false;
+      delete d[geDraftKey(c.kind, st.id, sub.id, g.term, c.cat)];
+    });
+    if (ok) done++; else failed++;
+  });
+  window._geBulkDeleting = false;
+  geDraftPersist();
+  saveDb();
+  closeModal('ge-bulkdel-modal');
+  try { geRefreshInPlace(); } catch (e) {}
+  toast(failed ? '🗑️ ' + done + ' deleted · ⚠ ' + failed + ' could not be deleted' : '🗑️ ' + done + ' mark' + (done === 1 ? '' : 's') + ' deleted — recorded in the change log', failed ? 'error' : undefined);
 }
 
 // ── Change log of saved grades ──
@@ -33527,7 +33647,8 @@ function renderGradeEntry() {
         <div style="display:flex;gap:8px">
           <span id="ge-save-status" style="display:inline-block;min-width:190px;text-align:right;font-size:11.5px;align-self:center;color:var(--muted)">${geSaveStatusText()}</span>
           ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="geSaveAll()">💾 Save grades</button>` : ''}
-          ${(canEditSavedGrades() || canDeleteSavedGrades() || (currentUser && currentUser.role === 'Admin')) ? `<button class="btn btn-outline btn-sm" onclick="openGradeAuditModal()">🕘 Change log</button>` : ''}
+          ${canBulkDeleteGrades() && !(selCategory === 'Class Score' && classScoreAuto) ? `<button class="btn btn-outline btn-sm" style="color:var(--red);border-color:var(--red)" onclick="openGeBulkDelete()" title="Delete saved marks on this tab for many students / subjects at once">🗑️ Bulk delete</button>` : ''}
+          ${(canEditSavedGrades() || canDeleteSavedGrades() || canBulkDeleteGrades() || (currentUser && currentUser.role === 'Admin')) ? `<button class="btn btn-outline btn-sm" onclick="openGradeAuditModal()">🕘 Change log</button>` : ''}
           <button class="btn btn-outline btn-sm" onclick="printReportSmart()">🖨️ Print</button>
         </div>
       </div>
