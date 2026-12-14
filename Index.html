@@ -30964,9 +30964,11 @@ function blendedTermScore(studentId, subjectId, term, rawGrade) {
   if (rawGrade) {
     const hasSplit = rawGrade.classScore !== undefined || rawGrade.examScore !== undefined;
     if (hasSplit || autoClassScore !== null) {
-      const csVal = autoClassScore !== null ? autoClassScore : rawGrade.classScore;
+      // A half that was never entered (stored as a placeholder 0) shows blank, not 0
+      const ent = rawGrade.entered && typeof rawGrade.entered === 'object' ? rawGrade.entered : null;
+      const csVal = autoClassScore !== null ? autoClassScore : ((!ent || ent.classScore) ? rawGrade.classScore : undefined);
       if (csVal !== undefined && csVal !== null) add('Class Score', 'Class Score', csVal, gs.classScoreMax, w.classPct);
-      if (rawGrade.examScore  !== undefined) add('Final Exams', 'Final Exams', rawGrade.examScore,  gs.examScoreMax,  w.examPct);
+      if (rawGrade.examScore !== undefined && (!ent || ent.examScore)) add('Final Exams', 'Final Exams', rawGrade.examScore,  gs.examScoreMax,  w.examPct);
     } else if (rawGrade.score !== undefined) {
       // older record with only a single composite score — treat it as Class + Exam together
       add('Composite', 'Class + Exam', rawGrade.score, gs.totalMax, w.classPct + w.examPct);
@@ -30976,13 +30978,19 @@ function blendedTermScore(studentId, subjectId, term, rawGrade) {
     // have enough to compute a Class Score — still count it.
     add('Class Score', 'Class Score', autoClassScore, gs.classScoreMax, w.classPct);
   }
-  (typeof getGradeCategories === 'function' ? getGradeCategories() : []).filter(c => !c.core && c.feedsReport && c.weight > 0 && (c.classes || []).includes(student.cls)
-    && !(gs.classScoreComposition.enabled && Number(gs.classScoreComposition.weights[c.key]) > 0)).forEach(c => {
+  const feeders = (typeof getGradeCategories === 'function' ? getGradeCategories() : []).filter(c => !c.core && c.feedsReport && c.weight > 0 && (c.classes || []).includes(student.cls)
+    && !(gs.classScoreComposition.enabled && Number(gs.classScoreComposition.weights[c.key]) > 0));
+  feeders.forEach(c => {
     const comp = (db.gradeComponents || {})[gradeComponentKey(studentId, subjectId, term, c.key)];
     if (comp) add(c.key, c.name, comp.score, markedOutOf(c.key, student.cls, term, subjectId), c.weight);
   });
   if (!possible) return null;
-  return { score: Math.round(points / possible * 100), points, possible, parts };
+  // The total is out of EVERYTHING the report card counts (Class + Exam + any extra
+  // categories). A part not entered yet counts as 0 — it used to be left out and the
+  // other parts scaled up, so Class 40 with no exam showed a total of 80.
+  const fullWeight = w.classPct + w.examPct + feeders.reduce((a, c) => a + c.weight, 0);
+  const outOf = Math.max(possible, fullWeight);
+  return { score: Math.round(points / outOf * 100), points, possible: outOf, parts };
 }
 
 function setGrade(studentId, subjectId, term, score, remarks, classScore, examScore) {
@@ -31255,7 +31263,10 @@ function _nurDefaultSkills(name) {
   if (/letter|literacy|phonic/i.test(name)) return ['Reading', 'Recognition', 'Writing'];
   return [];
 }
+// Sub-subjects are set on the subject (Academic → Subjects → Edit): sub.subSubjects = [{ name, max }].
+// Older setups kept them in db.nurserySkills; a subject never edited falls back to those / sensible defaults.
 function nurserySkillsFor(sub) {
+  if (sub && Array.isArray(sub.subSubjects)) return sub.subSubjects.map(x => x && x.name).filter(Boolean);
   const m = db.nurserySkills || {};
   return Array.isArray(m[sub.id]) ? m[sub.id] : _nurDefaultSkills(sub.name || '');
 }
@@ -31293,6 +31304,46 @@ function saveNurseryMark(studentId, term, k, value, sel) {
   }
   saveDb();
 }
+// Nursery: Total Score (100%) and Position per subject come from the Final Exams marks
+// entered on Grade Entry (the classroom mark converted to a percentage).
+const NUR_SKILL_PREFIX = 'NurSkill:';
+function isNurseryClass(cls) { return /^Nursery\s*\d/i.test(String(cls || '').trim()); }
+function _nurSubject(subjectId) { return getSubjects().find(x => x.id === subjectId) || { id: subjectId, name: '' }; }
+/** How many of the subject's 100 marks a skill is worth. Default: split equally (3 skills → 34 + 33 + 33). */
+function nurserySkillMax(subjectId, skill) {
+  const subj = _nurSubject(subjectId);
+  if (Array.isArray(subj.subSubjects)) { const x = subj.subSubjects.find(y => y && y.name === skill); if (x && Number(x.max) > 0) return Number(x.max); }
+  const skills = nurserySkillsFor(subj).filter(Boolean);
+  const set = ((db.nurserySkillMax || {})[subjectId] || {});
+  if (Number(set[skill]) > 0) return Number(set[skill]);
+  const i = skills.indexOf(skill), n = skills.length || 1;
+  const base = Math.floor(100 / n), extra = 100 - base * n;
+  return base + (i >= 0 && i < extra ? 1 : 0);
+}
+function nurserySkillScore(studentId, subjectId, term, skill) {
+  const gc = getGradeComponent(studentId, subjectId, term, NUR_SKILL_PREFIX + skill);
+  return gc && gc.score !== undefined && gc.score !== null ? Number(gc.score) : null;
+}
+function nurseryExamPct(studentId, subjectId, term) {
+  // Subject split into skills: Total = the skill marks added together (missing = 0), out of 100
+  const skills = nurserySkillsFor(_nurSubject(subjectId)).filter(Boolean);
+  if (skills.length) {
+    let got = 0, outOf = 0, any = false;
+    skills.forEach(sk => { const m = nurserySkillMax(subjectId, sk); outOf += m; const v = nurserySkillScore(studentId, subjectId, term, sk); if (v !== null) { any = true; got += Math.min(v, m); } });
+    if (any) return outOf > 0 ? Math.round(got / outOf * 100 * 10) / 10 : null;
+  }
+  const g = getGrade(studentId, subjectId, term, true);
+  if (!gradeFieldSaved(g, 'examScore')) return null;
+  const max = gradingSetup().examScoreMax;
+  return max > 0 ? Math.round(Number(g.examScore) / max * 100) : null;
+}
+function nurseryExamPosition(studentId, cls, subjectId, term) {
+  const mine = nurseryExamPct(studentId, subjectId, term);
+  if (mine === null) return null;
+  const scores = (db.admissions || []).filter(x => x.cls === cls && ['Admitted', 'Continuing', 'Scholarship'].includes(x.status))
+    .map(x => nurseryExamPct(x.id, subjectId, term)).filter(v => v !== null);
+  return 1 + scores.filter(v => v > mine).length; // equal marks share a position
+}
 function nurseryTableHtml(s, term) {
   const canEdit = canSetRcTraits(s.cls);
   const opts = nurseryRemarkOptions();
@@ -31309,17 +31360,32 @@ function nurseryTableHtml(s, term) {
       </select><span class="kg-rc-print-line">${printed}</span>`;
   };
   const areas = nurseryAreas(s.cls);
+  const scoreCells = (a, span) => {
+    const pct = nurseryExamPct(s.id, a.id, term);
+    const pos = pct !== null ? nurseryExamPosition(s.id, s.cls, a.id, term) : null;
+    const rs = span > 1 ? ` rowspan="${span}"` : '';
+    return `<td${rs} style="vertical-align:middle;font-weight:700;text-align:center">${pct !== null ? pct : ''}</td>
+            <td${rs} style="vertical-align:middle;text-align:center">${pos !== null ? ordinal(pos) : ''}</td>`;
+  };
   const rows = areas.map(a => {
     const skills = (a.skills || []).filter(Boolean);
-    if (!skills.length) return `<tr><td class="kg-rc-subject">${esc(a.name)}</td><td></td><td style="text-align:left">${cell(nurseryMarkKey(a.id), nurseryMarkKey(a.name))}</td></tr>`;
-    return skills.map((sk, i) => `<tr>
+    if (!skills.length) return `<tr><td class="kg-rc-subject">${esc(a.name)}</td><td></td><td></td>${scoreCells(a, 1)}<td style="text-align:left">${cell(nurseryMarkKey(a.id), nurseryMarkKey(a.name))}</td></tr>`;
+    return skills.map((sk, i) => { const sc = nurserySkillScore(s.id, a.id, term, sk); return `<tr>
         ${i === 0 ? `<td class="kg-rc-subject" rowspan="${skills.length}" style="vertical-align:middle">${esc(a.name)}</td>` : ''}
         <td style="text-align:left;padding:10px 8px">${esc(sk)}</td>
-        <td style="text-align:left">${cell(nurseryMarkKey(a.id, sk), nurseryMarkKey(a.name, sk))}</td>
-      </tr>`).join('');
-  }).join('') || `<tr><td colspan="3" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)} — add them in Academic → Subjects</td></tr>`;
+        <td style="text-align:center">${sc !== null ? sc + '<span style="font-size:9.5px;color:#6b7280"> / ' + nurserySkillMax(a.id, sk) + '</span>' : ''}</td>
+        ${i === 0 ? scoreCells(a, skills.length) : ''}
+        ${i === 0 ? `<td rowspan="${skills.length}" style="text-align:left;vertical-align:middle">${cell(nurseryMarkKey(a.id), nurseryMarkKey(a.name))}</td>` : ''}
+      </tr>`; }).join('');
+  }).join('') || `<tr><td colspan="6" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)} — add them in Academic → Subjects</td></tr>`;
   return `<table class="kg-rc-table">
-      <thead><tr><th colspan="3" style="text-align:left">SUBJECT:</th></tr></thead>
+      <thead><tr>
+        <th colspan="2" style="text-align:left">SUBJECT</th>
+        <th style="text-align:center">SCORE</th>
+        <th style="text-align:center">TOTAL SCORE<br>(100%)</th>
+        <th style="text-align:center">POSITION</th>
+        <th style="text-align:left">REMARKS</th>
+      </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
 }
@@ -31387,7 +31453,8 @@ function openRcTraitsSetup() {
   _rcRenames = [];
   // every subject taught in Nursery 1 or Nursery 2, from Subject Setup
   _nurDraft = getSubjects().filter(sub => (sub.classes || []).some(c => /^Nursery\s*\d/i.test(c)))
-    .map(sub => ({ id: sub.id, name: sub.name, classes: (sub.classes || []).filter(c => /^Nursery\s*\d/i.test(c)), skills: nurserySkillsFor(sub).slice() }));
+    .map(sub => ({ id: sub.id, name: sub.name, classes: (sub.classes || []).filter(c => /^Nursery\s*\d/i.test(c)), skills: nurserySkillsFor(sub).slice(),
+      max: Object.assign({}, (db.nurserySkillMax || {})[sub.id] || {}) }));
   _nurRemDraft = nurseryRemarkOptions().slice();
   if (!currentUser || !['Admin', 'Headteacher'].includes(currentUser.role)) { toast('⛔ Only Admin or Headteacher can change the student traits'); return; }
   _rcTraitDraft = JSON.parse(JSON.stringify(rcTraitParams()));
@@ -31423,16 +31490,15 @@ function drawRcTraitsSetup() {
         ${rcChoiceListHtml('ht')}
       </div>
       <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:16px;background:var(--cream2)">
-        <div style="font-weight:700;color:var(--navy);margin-bottom:4px">🧸 Nursery 1 & 2 report card — skills for each subject</div>
+        <div style="font-weight:700;color:var(--navy);margin-bottom:4px">🧸 Nursery 1 & 2 report card — subjects & sub-subjects</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:8px">The subjects are the ones assigned to Nursery 1 / Nursery 2 in
           <a href="#" onclick="closeModal('rc-traits-modal');navigate('subjects');return false" style="color:var(--gold)">Academic → Subjects</a> — add, rename or remove subjects there.
-          Here you can split a subject into skills (e.g. Numbers → Counting, Recognition, Writing). A subject with no skills gets a single remark line.</div>
+          Sub-subjects (e.g. Numbers → Counting, Recognition, Writing) are set on each subject there too: click ✏️ Edit on the subject.</div>
         ${(_nurDraft || []).map((a, i) => `<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--white)">
           <div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px">
             <b style="color:var(--navy)">${esc(a.name)}</b><span style="font-size:10.5px;color:var(--muted)">${esc(a.classes.join(', '))}</span>
           </div>
-          <div style="font-size:10.5px;color:var(--muted);margin:0 0 4px 26px">Skills${a.skills.length ? '' : ' — none (one remark for the whole subject)'}</div>
-          ${rcChoiceListHtml('n' + i)}
+          <div style="font-size:11.5px;color:var(--navy);margin:0 0 2px 4px">${a.skills.length ? '↳ ' + a.skills.map(sk => esc(sk) + ' (' + nurserySkillMax(a.id, sk) + ')').join(' · ') : '<span style="color:var(--muted)">No sub-subjects</span>'}</div>
         </div>`).join('') || `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">No subjects are assigned to Nursery 1 or Nursery 2 yet — add them in Academic → Subjects.</div>`}
         <div style="font-weight:700;color:var(--navy);margin:14px 0 4px">Nursery remarks — choices</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:6px">What teachers pick for each skill. Also printed as the Remarks Key.</div>
@@ -31467,11 +31533,31 @@ function rcChoiceListHtml(id) {
       <button class="btn btn-sm btn-outline" onclick="rcChoiceAdd('${id}')">+ Add</button>
     </div>`;
 }
+function nurseryDraftSkillMax(a, sk) {
+  const skills = a.skills || [], n = skills.length || 1, i = skills.indexOf(sk);
+  const base = Math.floor(100 / n), extra = 100 - base * n;
+  return base + (i >= 0 && i < extra ? 1 : 0);
+}
+function nurSumText(a) {
+  const t = (a.skills || []).reduce((x, sk) => x + Number((a.max || {})[sk] || nurseryDraftSkillMax(a, sk)), 0);
+  return t === 100 ? '<span style="color:var(--green)">✓ Adds up to 100</span>' : `<span style="color:var(--red)">⚠ Adds up to ${t} — must be 100</span>`;
+}
+function nurSkillMaxSet(i, sk, v) {
+  const a = _nurDraft[i]; if (!a) return;
+  a.max = a.max || {};
+  (a.skills || []).forEach(k => { if (!(Number(a.max[k]) > 0)) a.max[k] = nurseryDraftSkillMax(a, k); });
+  a.max[sk] = Math.max(1, Number(v) || 1);
+  const el = document.getElementById('nur-sum-' + i); if (el) el.innerHTML = nurSumText(a);
+}
 function rcChoiceEdit(id, j, v) {
   const list = _rcList(id); v = String(v).trim();
   if (!list || list[j] === undefined) return;
   if (!v) { toast('⚠ A choice can\'t be empty — use 🗑️ to delete it'); drawRcTraitsSetup(); return; }
   if (list.some((x, k) => k !== j && x === v)) { toast('⚠ "' + v + '" is already in the list'); drawRcTraitsSetup(); return; }
+  if (list[j] !== v && String(id).charAt(0) === 'n' && id !== 'nr') {
+    const a = _nurDraft[Number(String(id).slice(1))];
+    if (a && a.max && a.max[list[j]] !== undefined) { a.max[v] = a.max[list[j]]; delete a.max[list[j]]; }
+  }
   if (list[j] !== v) _rcRenames.push({ id, key: (id === 'ht' || String(id).charAt(0) === 'n') ? id : _rcTraitDraft[id].key, from: list[j], to: v });
   list[j] = v;
 }
@@ -31526,8 +31612,7 @@ function rcTraitSave() {
   }
   if (_nurDraft) {
     if (!(_nurRemDraft || []).length) { toast('⚠ Give the Nursery remarks at least one choice', 'error'); return; }
-    if (!db.nurserySkills || typeof db.nurserySkills !== 'object') db.nurserySkills = {};
-    _nurDraft.forEach(a => { db.nurserySkills[a.id] = (a.skills || []).slice(); });
+    // (sub-subjects are saved from Academic → Subjects)
     db.nurseryRemarkOptions = _nurRemDraft.slice();
   }
   // An edited choice is updated on every report card that already uses it
@@ -31537,7 +31622,19 @@ function rcTraitSave() {
       Object.values(db.nurseryMarks || {}).forEach(rec => Object.keys(rec).forEach(k => { if (rec[k] === r.from) { rec[k] = r.to; changed++; } }));
     } else if (String(r.id).charAt(0) === 'n') {
       const a = _nurDraft[Number(String(r.id).slice(1))];
-      if (a) Object.values(db.nurseryMarks || {}).forEach(rec => { const o = a.id + '::' + r.from; if (rec[o] !== undefined) { rec[a.id + '::' + r.to] = rec[o]; delete rec[o]; changed++; } });
+      if (a) {
+        Object.values(db.nurseryMarks || {}).forEach(rec => { const o = a.id + '::' + r.from; if (rec[o] !== undefined) { rec[a.id + '::' + r.to] = rec[o]; delete rec[o]; changed++; } });
+        // skill marks entered on Grade Entry follow the renamed skill
+        const suffix = '|NurSkill:' + r.from;
+        Object.keys(db.gradeComponents || {}).forEach(k => {
+          if (k.endsWith(suffix) && k.split('|')[1] === a.id) {
+            db.gradeComponents[k.slice(0, -suffix.length) + '|NurSkill:' + r.to] = db.gradeComponents[k]; delete db.gradeComponents[k]; changed++;
+          }
+        });
+        if (db.nurserySkillMax && db.nurserySkillMax[a.id] && db.nurserySkillMax[a.id][r.from] !== undefined) {
+          db.nurserySkillMax[a.id][r.to] = db.nurserySkillMax[a.id][r.from]; delete db.nurserySkillMax[a.id][r.from];
+        }
+      }
     } else if (r.id === 'ht') {
       Object.keys(db.htComments || {}).forEach(k => { if (db.htComments[k] === r.from) { db.htComments[k] = r.to; changed++; } });
     } else {
@@ -31606,7 +31703,7 @@ function renderKGReportCard(s, term, opts) {
         <td style="font-weight:700">${r.total !== null ? r.total : ''}</td>
         <td>${r.pos !== null ? ordinal(r.pos) : ''}</td>
         <td style="font-weight:700">${r.total !== null ? r.grade.g : ''}</td>
-        <td></td>
+        <td style="text-align:left;font-size:11px">${r.total !== null ? esc(scoreToRemarkWord(r.total)) : ''}</td>
       </tr>`).join('') || `<tr><td colspan="${7 + feedCats.length}" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)}</td></tr>`;
 
   const htCommentLine = canEditHt
@@ -32778,6 +32875,7 @@ function markedOutOfOverride(cls, term, catKey, subjectId) {
   return v > 0 ? v : null;
 }
 function markedOutOf(catKey, cls, term, subjectId) {
+  if (String(catKey).indexOf('NurSkill:') === 0 && subjectId) return nurserySkillMax(subjectId, String(catKey).slice(9));
   const o = (cls && term && subjectId) ? markedOutOfOverride(cls, term, catKey, subjectId) : null;
   if (o) return o;
   if (catKey === 'Final Exams') return examMarkedOutOf();
@@ -33009,6 +33107,11 @@ function geRefreshInPlace() {
     inp.classList.remove('score-a', 'score-b', 'score-c', 'score-d');
     if (v !== '') inp.classList.add('score-' + ((gradeBandFor(Number(v) / max * 100) || { tone: 'd' }).tone));
     geRefreshWorth(inp);
+  });
+  root.querySelectorAll('[data-nur-total]').forEach(el => {
+    const [sid, subId, term] = el.getAttribute('data-nur-total').split('|');
+    const t = nurseryExamPct(sid, subId, term);
+    el.textContent = 'Total: ' + (t !== null ? t : '—') + ' / 100';
   });
   root.querySelectorAll('[data-ge-auto]').forEach(sp => {
     const [sid, subId, term, cls] = sp.getAttribute('data-ge-auto').split('|');
@@ -33287,7 +33390,8 @@ function renderGradeEntry() {
     const entryMax = selCategory === 'Final Exams' ? examRawMax : (isScoreSplit ? splitMax : catMax);
     const worthHtml = (raw, max) => worthPct === null ? '' : `<div class="ge-worth" style="font-size:9.5px;color:${raw !== '' && raw !== null && Number(raw) > max ? 'var(--red)' : 'var(--muted)'};margin-top:2px;white-space:nowrap;min-height:12px" title="Worth on the report card">${geWorthText(raw, max, worthPct)}</div>`;
     const worthAttrs = worthPct === null ? '' : ` data-worth-pct="${worthPct}"`;
-    const colMax = sub => selCategory === 'Final Exams' ? markedOutOf('Final Exams', selClass, selTerm, sub.id)
+    const colMax = sub => (selCategory === 'Final Exams' && isNurseryClass(selClass) && nurserySkillsFor(sub).filter(Boolean).length) ? 100
+      : selCategory === 'Final Exams' ? markedOutOf('Final Exams', selClass, selTerm, sub.id)
       : (isScoreSplit ? splitMax : markedOutOf(selCategory, selClass, selTerm, sub.id));
     const canSetOutOf = canEdit && !(selCategory === 'Class Score');
     window.geEditOutOf = (subId) => {
@@ -33317,6 +33421,32 @@ function renderGradeEntry() {
               <span class="ge-score-input ${inputClass}" data-ge-auto="${esc(s.id + '|' + sub.id + '|' + selTerm + '|' + selClass)}" data-max="${splitMax}" style="display:inline-flex;align-items:center;justify-content:center;opacity:0.8;cursor:default"
                 title="${esc(sub.name)} — Class Score, computed from ${esc(classScoreCompositionSummary(selClass) || 'the categories set in Grading Setup')}">${computed !== null ? computed : '—'}</span>
               ${computed !== null ? worthHtml(computed, splitMax) : ''}
+            </td>`;
+          }
+          // Nursery: a subject split into skills gets one box per skill (each out of its share of 100)
+          const nurSkills = (kgField === 'examScore' && isNurseryClass(selClass)) ? nurserySkillsFor(sub).filter(Boolean) : [];
+          if (nurSkills.length) {
+            const boxes = nurSkills.map(sk => {
+              const cat = NUR_SKILL_PREFIX + sk, m = nurserySkillMax(sub.id, sk);
+              const gc = getGradeComponent(s.id, sub.id, selTerm, cat);
+              const saved = gc ? gc.score : '';
+              const dk = geDraftKey('c', s.id, sub.id, selTerm, cat);
+              const inDraft = geDraft()[dk] !== undefined;
+              const v = inDraft ? geDraft()[dk] : saved;
+              const isLocked = gc && !canEditSavedGrades() && !canDeleteSavedGrades();
+              return `<div style="display:flex;align-items:center;gap:4px;justify-content:flex-end;margin:2px 0;position:relative">
+                <span style="font-size:9.5px;color:var(--muted);white-space:nowrap">${esc(sk)}</span>
+                <input type="number" class="ge-score-input${inDraft ? ' ge-draft' : ''}${isLocked ? ' ge-locked' : ''}" style="width:52px;padding:3px 4px"
+                  data-ge="${esc(dk)}" data-can-edit="${canEdit ? 1 : 0}" min="0" max="${m}" value="${v}" ${canEdit && !isLocked ? '' : 'disabled'}
+                  onchange="geDraftSet('c','${s.id}','${sub.id}','${selTerm}',this.dataset.cat,this.value,this)" data-cat="${esc(cat)}"
+                  title="${esc(sub.name)} — ${esc(sk)} (out of ${m})${gc ? ' · 🔒 saved' : ''}">
+                <span style="font-size:9px;color:var(--muted);width:24px;text-align:left">/${m}</span>
+                <span class="ge-lock-ic" style="visibility:${gc ? 'visible' : 'hidden'};right:-2px">🔒</span>
+              </div>`;
+            }).join('');
+            const tot = nurseryExamPct(s.id, sub.id, selTerm);
+            return `<td style="text-align:center;padding:4px 6px;position:relative">${boxes}
+              <div data-nur-total="${esc(s.id + '|' + sub.id + '|' + selTerm)}" style="font-size:10px;font-weight:700;color:var(--navy);border-top:1px solid var(--border);margin-top:3px;padding-top:2px">Total: ${tot !== null ? tot : '—'} / 100</div>
             </td>`;
           }
           // Final Exams / Class Score — a single 0–50 input, same format either way.
@@ -38773,6 +38903,7 @@ function renderSubjects() {
             <div class="sub-color-dot" style="background:${s.color}"></div>
             <span style="font-weight:500;color:var(--navy)">${esc(s.name)}</span>
           </div>
+          ${nurserySkillsFor(s).filter(Boolean).length && (Array.isArray(s.subSubjects) || (s.classes || []).some(c => isNurseryClass(c))) ? `<div style="margin:4px 0 0 18px;font-size:11px;color:var(--muted)">↳ ${nurserySkillsFor(s).filter(Boolean).map(n => esc(n) + ' (' + nurserySkillMax(s.id, n) + ')').join(' · ')}</div>` : ''}
         </td>
         <td style="padding:10px 14px"><span class="badge badge-continuing">${s.code}</span></td>
         <td style="padding:10px 8px;max-width:340px"><div style="display:flex;flex-wrap:wrap">${classChips}</div></td>
@@ -38960,6 +39091,16 @@ function renderSubjects() {
               ${classChecks}
             </div>
           </div>
+          <div class="form-group" style="grid-column:1/-1">
+            <label style="margin-bottom:4px">Sub-subjects <span style="font-weight:400;color:var(--muted);font-size:11px">(optional — e.g. Numbers → Counting, Recognition, Writing)</span></label>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Each sub-subject gets its own mark on Grade Entry (Final Exams) and its own line on the report card; their marks must add up to 100, which is the subject's Total Score. Leave empty for a normal subject.</div>
+            <div id="subsub-list"></div>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <input id="subsub-new" placeholder="New sub-subject…" style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();subSubAdd();}">
+              <button type="button" class="btn btn-sm btn-outline" onclick="subSubAdd()">+ Add</button>
+            </div>
+            <div id="subsub-sum" style="font-size:11px;margin-top:4px"></div>
+          </div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-outline" onclick="document.getElementById('sub-modal-temp').remove()">Cancel</button>
@@ -38967,6 +39108,42 @@ function renderSubjects() {
         </div>
       </div>`;
     document.body.appendChild(modal);
+
+    // ── sub-subjects editor ──
+    const _ssInit = editing ? nurserySkillsFor(editing).filter(Boolean).map(n => ({ name: n, max: nurserySkillMax(editing.id, n) })) : [];
+    window._subSubDraft = _ssInit;
+    const ssDraw = () => {
+      const L = window._subSubDraft;
+      document.getElementById('subsub-list').innerHTML = L.map((x, j) => `<div style="display:flex;gap:6px;align-items:center;margin-bottom:5px">
+          <input value="${esc(x.name)}" style="flex:1" onchange="subSubSet(${j},'name',this.value)" title="Click to edit">
+          <input type="number" min="1" max="100" value="${x.max}" style="width:70px" onchange="subSubSet(${j},'max',this.value)" title="Marks out of the subject's 100">
+          <span style="font-size:11px;color:var(--muted)">marks</span>
+          <button type="button" class="btn btn-sm btn-outline" ${j === 0 ? 'disabled' : ''} onclick="subSubMove(${j},-1)">↑</button>
+          <button type="button" class="btn btn-sm btn-outline" ${j === L.length - 1 ? 'disabled' : ''} onclick="subSubMove(${j},1)">↓</button>
+          <button type="button" class="btn btn-sm btn-danger" onclick="subSubDel(${j})">🗑️</button>
+        </div>`).join('') || '<div style="font-size:12px;color:var(--muted)">None — a normal subject.</div>';
+      const t = L.reduce((a, x) => a + (Number(x.max) || 0), 0);
+      document.getElementById('subsub-sum').innerHTML = !L.length ? '' : (t === 100 ? '<span style="color:var(--green)">✓ Adds up to 100</span>'
+        : `<span style="color:var(--red)">⚠ Adds up to ${t} — must be 100</span> <a href="#" onclick="subSubSplit();return false" style="color:var(--gold);margin-left:6px">Split equally</a>`);
+    };
+    window.subSubSplit = () => { const L = window._subSubDraft, n = L.length; const b = Math.floor(100 / n), e = 100 - b * n; L.forEach((x, j) => { x.max = b + (j < e ? 1 : 0); }); ssDraw(); };
+    window.subSubAdd = () => {
+      const el = document.getElementById('subsub-new'), v = el.value.trim(); if (!v) return;
+      if (window._subSubDraft.some(x => x.name.toLowerCase() === v.toLowerCase())) { toast('⚠ Already added'); return; }
+      window._subSubDraft.push({ name: v, max: 1 }); el.value = ''; subSubSplit(); el.focus();
+    };
+    window.subSubSet = (j, f, v) => {
+      const x = window._subSubDraft[j]; if (!x) return;
+      if (f === 'name') { v = String(v).trim(); if (!v) { toast('⚠ A sub-subject needs a name — use 🗑️ to delete it'); ssDraw(); return; } x._from = x._from || x.name; x.name = v; }
+      else x.max = Math.max(1, Number(v) || 1);
+      ssDraw();
+    };
+    window.subSubDel = j => {
+      const x = window._subSubDraft[j]; if (!x || !confirm('Delete sub-subject "' + x.name + '"? Marks already entered for it stay stored but no longer count.')) return;
+      window._subSubDraft.splice(j, 1); if (window._subSubDraft.length) subSubSplit(); else ssDraw();
+    };
+    window.subSubMove = (j, d) => { const L = window._subSubDraft, k = j + d; if (k < 0 || k >= L.length) return; [L[j], L[k]] = [L[k], L[j]]; ssDraw(); };
+    ssDraw();
 
     window.subSave = idx => {
       if (idx !== null && idx !== undefined && !gsAllow('allowEditSubject')) {
@@ -38979,15 +39156,31 @@ function renderSubjects() {
       const scls   = [...document.querySelectorAll('#sub-modal-temp input[type=checkbox]:checked')].map(cb => cb.value);
 
       if (!sname || !scode) { toast('⚠ Name and code are required'); return; }
+      const ssList = (window._subSubDraft || []).filter(x => x && x.name);
+      if (ssList.length) {
+        const t = ssList.reduce((a, x) => a + (Number(x.max) || 0), 0);
+        if (t !== 100) { toast('⚠ The sub-subject marks add up to ' + t + ' — they must add up to 100', 'error'); return; }
+      }
+      const subSubjects = ssList.map(x => ({ name: x.name, max: Number(x.max) }));
 
       if (!db.subjects) db.subjects = [...DB_SEED.subjects];
       if (idx !== null) {
-        db.subjects[idx] = {...db.subjects[idx], name:sname, code:scode, color:scolor, classes:scls};
+        const subId0 = db.subjects[idx].id;
+        // A renamed sub-subject keeps the marks and remarks already entered for it
+        ssList.forEach(x => {
+          if (!x._from || x._from === x.name) return;
+          const suffix = '|NurSkill:' + x._from;
+          Object.keys(db.gradeComponents || {}).forEach(k => {
+            if (k.endsWith(suffix) && k.split('|')[1] === subId0) { db.gradeComponents[k.slice(0, -suffix.length) + '|NurSkill:' + x.name] = db.gradeComponents[k]; delete db.gradeComponents[k]; }
+          });
+          Object.values(db.nurseryMarks || {}).forEach(rec => { const o = subId0 + '::' + x._from; if (rec[o] !== undefined) { rec[subId0 + '::' + x.name] = rec[o]; delete rec[o]; } });
+        });
+        db.subjects[idx] = {...db.subjects[idx], name:sname, code:scode, color:scolor, classes:scls, subSubjects};
       } else {
         if (!db.nextSubId) db.nextSubId = DB_SEED.nextSubId;
         const newId = 'sub' + String(db.nextSubId).padStart(2,'0');
         db.nextSubId++;
-        db.subjects.push({id:newId, name:sname, code:scode, color:scolor, classes:scls});
+        db.subjects.push({id:newId, name:sname, code:scode, color:scolor, classes:scls, subSubjects});
       }
       saveDb();
       document.getElementById('sub-modal-temp').remove();
