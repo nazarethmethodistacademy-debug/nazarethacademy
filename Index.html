@@ -31233,6 +31233,41 @@ const HT_REMARKS_DEFAULT = [
   'Promising pupil. Keep improving.',
   'Well done. A pleasure to have in class.'
 ];
+const CT_REMARKS_DEFAULT = [
+  'Excellent performance. Keep it up!',
+  'Very good work. Keep it up.',
+  'Good performance. Room for improvement.',
+  'A fair performance. You can do better.',
+  'Hardworking and well behaved.',
+  'Needs to be more serious with studies.',
+  'Shows great improvement this term.',
+  'Should pay more attention in class.'
+];
+function ctRemarkOptions() {
+  return (Array.isArray(db.ctRemarkOptions) && db.ctRemarkOptions.length) ? db.ctRemarkOptions : CT_REMARKS_DEFAULT;
+}
+function saveCtComment(key, text) {
+  if (!db.ctComments) db.ctComments = {};
+  const trimmed = String(text || '').trim();
+  if (trimmed) db.ctComments[key] = trimmed; else delete db.ctComments[key];
+  saveDb();
+}
+function saveCtRemarkChoice(key, value, sel) {
+  const st = (db.admissions || []).find(a => a.id === String(key).split('|')[0]);
+  if (!canSetRcTraits(st ? st.cls : '')) { toast("⛔ Only the class teacher, Headteacher or Admin can set these remarks"); return; }
+  if (value === '__other__') {
+    const cur = (db.ctComments || {})[key] || '';
+    const v = prompt("Type the Class Teacher's remarks:", cur);
+    if (v === null) { if (sel) sel.value = cur; return; }
+    value = v.trim();
+  }
+  saveCtComment(key, value);
+  if (sel) {
+    _rcSelectSync(sel, value, ctRemarkOptions());
+    const line = sel.parentElement && sel.parentElement.querySelector('.kg-rc-print-line');
+    if (line) line.innerHTML = value ? esc(value) : '&nbsp;';
+  }
+}
 function htRemarkOptions() {
   return (Array.isArray(db.htRemarkOptions) && db.htRemarkOptions.length) ? db.htRemarkOptions : HT_REMARKS_DEFAULT;
 }
@@ -31457,6 +31492,7 @@ function rcTraitsHtml(s, term) {
 
 // ── Setup: add / rename / remove traits and their choices ──
 let _rcTraitDraft = null;
+let _ctRemarkDraft = null;
 let _htRemarkDraft = null, _rcRenames = [], _nurDraft = null, _nurRemDraft = null;
 function openRcTraitsSetup() {
   _rcRenames = [];
@@ -31468,6 +31504,7 @@ function openRcTraitsSetup() {
   if (!currentUser || !['Admin', 'Headteacher'].includes(currentUser.role)) { toast('⛔ Only Admin or Headteacher can change the student traits'); return; }
   _rcTraitDraft = JSON.parse(JSON.stringify(rcTraitParams()));
   _htRemarkDraft = htRemarkOptions().slice();
+  _ctRemarkDraft = ctRemarkOptions().slice();
   let ov = document.getElementById('rc-traits-modal');
   if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'rc-traits-modal'; document.body.appendChild(ov); }
   drawRcTraitsSetup();
@@ -31494,6 +31531,11 @@ function drawRcTraitsSetup() {
     <div style="overflow:auto;padding:14px 20px">${blocks || '<div class="empty-state">No traits — add one below.</div>'}
       <button class="btn btn-outline btn-sm" onclick="rcTraitAdd()">+ Add trait</button>
       <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:16px;background:var(--cream2)">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:4px">Class Teacher's Remarks — choices</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">The class teacher picks one for each student, or types their own. Edit any line in place, 🗑️ to delete.</div>
+        ${rcChoiceListHtml('ct')}
+      </div>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:16px;background:var(--cream2)">
         <div style="font-weight:700;color:var(--navy);margin-bottom:4px">Headteacher's Remarks — choices</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:6px">The Headteacher picks one for each student, or types their own. Edit any line in place, 🗑️ to delete.</div>
         ${rcChoiceListHtml('ht')}
@@ -31515,13 +31557,14 @@ function drawRcTraitsSetup() {
       </div>
     </div>
     <div style="display:flex;gap:8px;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--border)">
-      <button class="btn btn-outline" onclick="if(confirm('Reset to Attitude, Conduct and Interest and the default Headteacher remarks?')){_rcTraitDraft=JSON.parse(JSON.stringify(RC_TRAITS_DEFAULT));_htRemarkDraft=HT_REMARKS_DEFAULT.slice();drawRcTraitsSetup();}">↺ Reset to defaults</button>
+      <button class="btn btn-outline" onclick="if(confirm('Reset to Attitude, Conduct and Interest and the default Class Teacher and Headteacher remarks?')){_rcTraitDraft=JSON.parse(JSON.stringify(RC_TRAITS_DEFAULT));_htRemarkDraft=HT_REMARKS_DEFAULT.slice();_ctRemarkDraft=CT_REMARKS_DEFAULT.slice();drawRcTraitsSetup();}">↺ Reset to defaults</button>
       <span style="display:flex;gap:8px"><button class="btn btn-outline" onclick="closeModal('rc-traits-modal')">Cancel</button><button class="btn btn-primary" onclick="rcTraitSave()">💾 Save</button></span>
     </div>
   </div>`;
 }
 // ── one list of choices: each line can be edited in place, deleted, or added to ──
 function _rcList(id) {
+  if (id === 'ct') return _ctRemarkDraft;
   if (id === 'ht') return _htRemarkDraft;
   if (id === 'nr') return _nurRemDraft;
   if (String(id).charAt(0) === 'n') { const a = _nurDraft[Number(String(id).slice(1))]; return a ? (a.skills || (a.skills = [])) : null; }
@@ -31567,7 +31610,7 @@ function rcChoiceEdit(id, j, v) {
     const a = _nurDraft[Number(String(id).slice(1))];
     if (a && a.max && a.max[list[j]] !== undefined) { a.max[v] = a.max[list[j]]; delete a.max[list[j]]; }
   }
-  if (list[j] !== v) _rcRenames.push({ id, key: (id === 'ht' || String(id).charAt(0) === 'n') ? id : _rcTraitDraft[id].key, from: list[j], to: v });
+  if (list[j] !== v) _rcRenames.push({ id, key: (id === 'ht' || id === 'ct' || String(id).charAt(0) === 'n') ? id : _rcTraitDraft[id].key, from: list[j], to: v });
   list[j] = v;
 }
 function rcChoiceDelete(id, j) {
@@ -31615,6 +31658,10 @@ function rcTraitSave() {
     if (!(p.options || []).length) { toast('⚠ Give "' + p.label + '" at least one choice', 'error'); return; }
   }
   db.rcTraitParams = JSON.parse(JSON.stringify(_rcTraitDraft));
+  if (_ctRemarkDraft) {
+    if (!_ctRemarkDraft.length) { toast("⚠ Give the Class Teacher's Remarks at least one choice", 'error'); return; }
+    db.ctRemarkOptions = _ctRemarkDraft.slice();
+  }
   if (_htRemarkDraft) {
     if (!_htRemarkDraft.length) { toast("⚠ Give the Headteacher's Remarks at least one choice", 'error'); return; }
     db.htRemarkOptions = _htRemarkDraft.slice();
@@ -31644,6 +31691,8 @@ function rcTraitSave() {
           db.nurserySkillMax[a.id][r.to] = db.nurserySkillMax[a.id][r.from]; delete db.nurserySkillMax[a.id][r.from];
         }
       }
+    } else if (r.id === 'ct') {
+      Object.keys(db.ctComments || {}).forEach(k => { if (db.ctComments[k] === r.from) { db.ctComments[k] = r.to; changed++; } });
     } else if (r.id === 'ht') {
       Object.keys(db.htComments || {}).forEach(k => { if (db.htComments[k] === r.from) { db.htComments[k] = r.to; changed++; } });
     } else {
@@ -31715,6 +31764,21 @@ function renderKGReportCard(s, term, opts) {
         <td style="text-align:left;font-size:11px">${r.total !== null ? esc(scoreToRemarkWord(r.total)) : ''}</td>
       </tr>`).join('') || `<tr><td colspan="${7 + feedCats.length}" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)}</td></tr>`;
 
+  const ctKey = s.id + '|' + term;
+  const ctText = (db.ctComments || {})[ctKey] || '';
+  const ctCommentLine = canSetRcTraits(s.cls)
+    ? `<div class="kg-rc-field"><b>Class Teacher's Remarks:</b>
+        ${(() => { const opts = ctRemarkOptions().slice(); if (ctText && !opts.includes(ctText)) opts.push(ctText);
+          return `<select class="kg-rc-edit" style="min-width:320px;max-width:100%;border:1px dashed #999;border-radius:4px;padding:3px 6px;font-size:11.5px;font-family:inherit;margin-left:4px"
+            onchange="saveCtRemarkChoice('${ctKey}', this.value, this)">
+            <option value="">— Select —</option>
+            ${opts.map(o => `<option value="${esc(o)}" ${o === ctText ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            <option value="__other__">✏️ Other (type your own)…</option>
+          </select>`; })()}
+        <span class="kg-rc-print-line">${ctText ? esc(ctText) : '&nbsp;'}</span>
+       </div>`
+    : `<div class="kg-rc-field"><b>Class Teacher's Remarks:</b> ${ctText ? esc(ctText) : '<span class="kg-rc-dots"></span>'}</div>`;
+
   const htCommentLine = canEditHt
     ? `<div class="kg-rc-field"><b>Headteacher's Remarks:</b>
         ${(() => { const opts = htRemarkOptions().slice(); if (htText && !opts.includes(htText)) opts.push(htText);
@@ -31774,7 +31838,7 @@ function renderKGReportCard(s, term, opts) {
       </div>
 
       ${rcTraitsHtml(s, term)}
-      <div class="kg-rc-field"><b>Class Teacher's Remarks:</b> ${isNursery && avgScore === null ? '<span class="kg-rc-dots"></span>' : esc(remark)}</div>
+      ${ctCommentLine}
       <div class="kg-rc-field"><b>Class Teacher's Signature:</b> <span class="kg-rc-dots"></span></div>
       ${htCommentLine}
       <div class="kg-rc-field"><b>Headteacher's Signature:</b> <span class="kg-rc-dots"></span></div>
