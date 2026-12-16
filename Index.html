@@ -2390,6 +2390,7 @@
   .cal-tl-item.is-term .cal-tl-dot { background:var(--navy); }
   .cal-tl-item.is-today .cal-tl-dot { background:var(--gold); box-shadow:0 0 0 3px rgba(201,168,76,0.3); }
   .badge-cat-holiday { background:var(--green-light); color:var(--green); }
+  .badge-cat-vacation{ background:#e0f2fe; color:#0369a1; }
   .badge-cat-exams   { background:var(--red-light); color:var(--red); }
   .badge-cat-break   { background:var(--amber-light); color:var(--amber); }
   .badge-cat-meeting { background:#e8f0fe; color:#1a56b0; }
@@ -9007,7 +9008,8 @@
       <div class="form-group full"><label>Event Title *</label><input id="cal-event-title" placeholder="e.g. Mid-Term Break, Speech & Prize Giving Day"></div>
       <div class="form-group"><label>Category</label>
         <select id="cal-event-category">
-          <option value="holiday">Holiday / Vacation</option>
+          <option value="holiday">Holiday (public / school holiday)</option>
+          <option value="vacation">Vacation (end of term)</option>
           <option value="break">Mid-Term Break</option>
           <option value="exams">Exams</option>
           <option value="meeting">Meeting (PTA / Staff)</option>
@@ -15589,6 +15591,59 @@ function editOpeningArrears() {
   renderDashboard();
 }
 
+// ── Edit the date of a past fee transaction (Payment Tracker → student's payment history) ──
+// Changes the date on the transaction and on its General Ledger entries, so reports
+// (weekly, daily, cash book…) show the money on the right day. The old date is kept
+// on the transaction (dateHistory) with who changed it and when.
+function canEditTxDate() {
+  return canEditCurrentPage('payment') && gsAllow('allowEditPayment') && !(typeof isYearLocked === 'function' && isYearLocked());
+}
+function openEditTxDate(txId) {
+  if (!canEditCurrentPage('payment')) { toast('⛔ You have view-only access to Payment Tracker'); return; }
+  if (!gsAllow('allowEditPayment')) { toast('⛔ Editing payments is turned off in General Settings', 'error'); return; }
+  if (typeof isYearLocked === 'function' && isYearLocked()) { toast('🔒 ' + String(ACTIVE_YEAR || '').replace('_', '/') + ' is locked — ask an admin to unlock it first', 'error'); return; }
+  const tx = (db.txHistory || []).find(x => String(x.id) === String(txId));
+  if (!tx) { toast('⚠ Transaction not found', 'error'); return; }
+  let ov = document.getElementById('tx-date-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'tx-date-modal'; document.body.appendChild(ov); }
+  const hist = (tx.dateHistory || []).map(h => `<div style="font-size:11px;color:var(--muted)">• ${esc(h.from)} → ${esc(h.to)} by ${esc(h.by)} on ${esc(new Date(h.at).toLocaleString())}</div>`).join('');
+  ov.innerHTML = `<div class="modal" style="width:min(420px,94vw)">
+    <div class="modal-header"><span class="modal-title">📅 Change transaction date</span><button class="modal-close" onclick="closeModal('tx-date-modal')">✕</button></div>
+    <div style="padding:16px 20px">
+      <div style="font-size:12.5px;color:var(--navy);margin-bottom:10px">GHS ${fmt(tx.amount)} · ${esc(tx.term || '')}${tx.ref ? ' · ' + esc(tx.ref) : ''}<br><span style="color:var(--muted)">Currently dated <b>${esc(tx.date || '—')}</b></span></div>
+      <div class="form-group"><label>New date *</label><input type="date" id="tx-date-new" value="${esc(tx.date || today())}" max="${today()}"></div>
+      <div class="form-group"><label>Reason</label><input id="tx-date-reason" placeholder="e.g. Recorded late — paid on this day"></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">The General Ledger entry for this payment moves to the new date too, so the reports for both days update.</div>
+      ${hist ? `<div style="margin-top:10px"><b style="font-size:11.5px">Earlier date changes</b>${hist}</div>` : ''}
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('tx-date-modal')">Cancel</button><button class="btn btn-primary" onclick="saveTxDate('${esc(String(tx.id))}')">💾 Save date</button></div>
+  </div>`;
+  ov.classList.add('open');
+}
+function saveTxDate(txId) {
+  if (!canEditTxDate()) { toast('⛔ You can\'t change payment dates', 'error'); return; }
+  const tx = (db.txHistory || []).find(x => String(x.id) === String(txId));
+  if (!tx) return;
+  const nd = (document.getElementById('tx-date-new') || {}).value;
+  const reason = ((document.getElementById('tx-date-reason') || {}).value || '').trim();
+  if (!nd) { toast('⚠ Pick a date', 'error'); return; }
+  if (nd > today()) { toast('⚠ The date can\'t be in the future', 'error'); return; }
+  if (nd === tx.date) { closeModal('tx-date-modal'); return; }
+  if (typeof requireTxDateWithinCalendar === 'function' && !requireTxDateWithinCalendar(nd)) return;
+  const from = tx.date || '';
+  tx.dateHistory = (tx.dateHistory || []).concat([{ from, to: nd, by: currentUser ? currentUser.username : '', at: new Date().toISOString(), reason }]);
+  tx.date = nd;
+  // Move its ledger postings (and any still waiting for approval) to the same date
+  let moved = 0;
+  (db.journalEntries || []).forEach(je => { if (je && je.source === 'fee' && String(je.sourceId) === String(tx.id)) { je.date = nd; moved++; } });
+  (db.pendingJournalEntries || []).forEach(je => { if (je && je.source === 'fee' && String(je.sourceId) === String(tx.id)) je.date = nd; });
+  saveDb();
+  closeModal('tx-date-modal');
+  try { renderTxHistory(tx.studentId); } catch (e) {}
+  try { renderPayments(); } catch (e) {}
+  toast('📅 Date changed ' + (from || '—') + ' → ' + nd + (moved ? ' (ledger updated)' : ''));
+}
+
 function renderTxHistory(sid) {
   const s = db.admissions.find(a => a.id === sid);
   if (!s) return;
@@ -15654,7 +15709,7 @@ function renderTxHistory(sid) {
             <span class="tx-entry-amount ${amtClass}" style="${tx.status === 'pending' ? 'opacity:0.55' : tx.status === 'rejected' ? 'opacity:0.4;text-decoration:line-through' : ''}">${amtPrefix} GHS ${fmt(tx.amount)}</span>
           </div>
           <div class="tx-entry-meta">
-            📅 ${tx.date || '—'} &nbsp;·&nbsp; 👤 ${tx.recordedBy || 'system'}
+            📅 ${tx.date || '—'}${tx.status !== 'rejected' && canEditTxDate() ? ` <a href="#" onclick="openEditTxDate('${esc(String(tx.id))}');return false" title="Change the date of this transaction" style="color:var(--gold);text-decoration:none;font-size:11px">✏️ change</a>` : ''}${(tx.dateHistory || []).length ? ` <span title="Date changed — was ${esc(tx.dateHistory[0].from)}" style="font-size:10px;color:var(--muted)">(edited)</span>` : ''} &nbsp;·&nbsp; 👤 ${tx.recordedBy || 'system'}
             ${tx.method ? ' &nbsp;·&nbsp; <span style="display:inline-block;padding:1px 7px;border-radius:20px;font-size:10px;font-weight:600;letter-spacing:0.4px;background:' + (tx.method==='Cash'?'#fef3c7':'#dbeafe') + ';color:' + (tx.method==='Cash'?'#92400e':'#1e40af') + '">' + (tx.method==='Cash'?'💵':'🏦') + ' ' + tx.method + '</span>' : ''}
             ${tx.notes ? ' &nbsp;·&nbsp; 📝 ' + tx.notes : ''}
           </div>
@@ -23028,7 +23083,7 @@ function renderFeedingSchedule() {
       const dateStr = cursor.toISOString().slice(0, 10);
       if (dow === 0 || dow === 6) {
         skippedWeekend++;
-      } else if (getNonSchoolDayEvent(dateStr)) {
+      } else if (!isSchoolDay(dateStr)) { // same rule as the report card / dashboard / calendar
         skippedLocked++;
       } else {
         const k = fdKey(cls, dateStr);
@@ -23329,7 +23384,7 @@ function renderFeedingSchedule() {
 
     // School days actually in the visible week (excludes holidays/breaks) —
     // used for each student's Week Expected figure.
-    const weekSchoolDays = dates.filter(d => !getNonSchoolDayEvent(d));
+    const weekSchoolDays = dates.filter(d => isSchoolDay(d));
 
     const _obPrev = (() => { const x = new Date(dates[0] + 'T00:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); })();
     const openingCredit = s => feedingCumulativeForStudent(selClass, s.id, s.date || s.admissionDate || '', _obPrev).credit || 0;
@@ -23527,7 +23582,7 @@ function renderFeedingSchedule() {
           <button class="btn btn-gold btn-sm" onclick="fdBulkMark()">✓ Mark All Fully Paid</button>
           <button class="btn btn-outline btn-sm" onclick="fdToggleBulkPanel()">Cancel</button>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:8px">Sets every student in ${selClass} to their full daily rate for each school day (Mon–Fri) in the range. Weekends and any date locked by the Academic Calendar (Holiday/Vacation, Mid-Term Break) are skipped automatically.</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:8px">Sets every student in ${selClass} to their full daily rate for each school day (Mon–Fri) in the range. Weekends and any date locked by the Academic Calendar (Holiday, Vacation, Mid-Term Break) are skipped automatically — except vacation day itself, which is a school day.</div>
       </div>` : ''}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">${pills}</div>
@@ -31166,25 +31221,59 @@ function ordinal(n) {
   return n + suffix;
 }
 
-// Attendance count for one student, scoped to a term's date range if the
-// Academic Calendar has that term's start/end dates configured; otherwise
-// counts every attendance record on file for the student's class.
-function kgAttendanceSummary(studentId, cls, term) {
-  const termInfo = (db.academicCalendar && db.academicCalendar.terms && db.academicCalendar.terms[term]) || {};
-  const att = db.attendance || {};
-  const prefix = String(cls || '').replace(/\s/g,'_') + '|';
-  let present = 0, total = 0;
-  Object.keys(att).forEach(k => {
+// ── Attendance on report cards ──
+// "Out of" = the number of SCHOOL DAYS in the term, the same for every student in the
+// class whenever they joined: Monday–Friday from the term's start date (Academic Calendar)
+// to its end date (the whole term, also while it is still running) — minus every day covered
+// by a Holiday / Vacation or Mid-Term Break event in the calendar.
+// If the term's dates aren't set, it falls back to the days the class register was taken
+// (still excluding weekends and holidays), again the same for the whole class.
+function _isoDay(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function isSchoolDay(dateStr) {
+  const dow = new Date(dateStr + 'T00:00:00').getDay();
+  if (dow === 0 || dow === 6) return false;
+  // The last day of a term (vacation day) is always a school day, even if a vacation event starts on it
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  if (Object.values(terms).some(t => t && t.end === dateStr)) return true;
+  return !getNonSchoolDayEvent(dateStr);
+}
+function termSchoolDayList(term, cls) {
+  const ti = (db.academicCalendar && db.academicCalendar.terms && db.academicCalendar.terms[term]) || {};
+  if (ti.start && ti.end) {
+    // The whole term — start date to end date — even while the term is still running
+    const out = [];
+    const c = new Date(ti.start + 'T00:00:00'), e = new Date(ti.end + 'T00:00:00');
+    while (c <= e) { const d = _isoDay(c); if (isSchoolDay(d)) out.push(d); c.setDate(c.getDate() + 1); }
+    return out;
+  }
+  const prefix = String(cls || '').replace(/\s/g, '_') + '|';
+  const days = new Set();
+  Object.keys(db.attendance || {}).forEach(k => {
     if (!k.startsWith(prefix)) return;
-    const date = k.split('|')[1] || '';
-    if (termInfo.start && date < termInfo.start) return;
-    if (termInfo.end && date > termInfo.end) return;
-    const status = (att[k] || {})[studentId];
-    if (!status) return;
-    total++;
-    if (status === 'P') present++;
+    const d = k.split('|')[1] || '';
+    if (d && isSchoolDay(d)) days.add(d);
   });
-  return { present, total };
+  return [...days].sort();
+}
+function kgAttendanceSummary(studentId, cls, term) {
+  const days = termSchoolDayList(term, cls);
+  const att = db.attendance || {};
+  const prefix = String(cls || '').replace(/\s/g, '_') + '|';
+  let present = 0;
+  days.forEach(d => {
+    const st = (att[prefix + d] || {})[studentId];
+    if (st === 'P' || st === 'L') present++; // late still attended
+  });
+  // A student whose class changed mid-term still has their days counted from the register they were on
+  if (!present) {
+    Object.keys(att).forEach(k => {
+      const d = k.split('|')[1] || '';
+      if (k.startsWith(prefix) || !days.includes(d)) return;
+      const st = (att[k] || {})[studentId];
+      if (st === 'P' || st === 'L') present++;
+    });
+  }
+  return { present, total: days.length };
 }
 
 // "Promoted To" — pulls from Promotion Management if a decision has been
@@ -35221,17 +35310,22 @@ function promoDefaultDecision(cls) {
 }
 
 // ══════════════ ACADEMIC CALENDAR ══════════════
-const CAL_CAT_LABELS = { holiday:'Holiday / Vacation', break:'Mid-Term Break', exams:'Exams', meeting:'Meeting', event:'School Event', deadline:'Deadline', other:'Other' };
+const CAL_CAT_LABELS = { holiday:'Holiday', vacation:'Vacation', break:'Mid-Term Break', exams:'Exams', meeting:'Meeting', event:'School Event', deadline:'Deadline', other:'Other' };
 
 // Returns the matching calendar event if `dateStr` falls inside a Holiday/Vacation
 // or Mid-Term Break event, otherwise null. Used to auto-disable attendance marking
 // on non-school days.
+// Vacation day — the day school vacates — is still a school-going day: pupils attend and
+// are dismissed for the holidays. So the FIRST day of a vacation event (an event whose
+// name says "vacation") is not treated as a day off; the days after it are.
+function _isVacationEvent(e) { return !!e && (e.category === 'vacation' || (e.category === 'holiday' && /vacat/i.test(String(e.title || '')))); }
 function getNonSchoolDayEvent(dateStr) {
   const events = (db.academicCalendar && db.academicCalendar.events) || [];
   for (const e of events) {
-    if (e.category !== 'holiday' && e.category !== 'break') continue;
+    if (e.category !== 'holiday' && e.category !== 'vacation' && e.category !== 'break') continue;
     const start = e.date;
     const end = e.endDate || e.date;
+    if (_isVacationEvent(e) && dateStr === start) continue; // vacation day itself = school day
     if (start && dateStr >= start && dateStr <= end) return e;
   }
   return null;
@@ -35258,7 +35352,7 @@ function requireTxDateWithinCalendar(dateStr) {
 }
 
 
-const CAL_CAT_ICONS   = { holiday:'🏖️', break:'⏸️', exams:'📝', meeting:'🗣️', event:'🎉', deadline:'⏰', other:'📌' };
+const CAL_CAT_ICONS   = { holiday:'🎌', vacation:'🏖️', break:'⏸️', exams:'📝', meeting:'🗣️', event:'🎉', deadline:'⏰', other:'📌' };
 
 // Shared by the Academic Calendar page and the Dashboard banner — tells you whether today
 // falls inside a configured term, and how many days remain, or when the next term starts.
@@ -35648,10 +35742,10 @@ function renderAcademicCalendar() {
     // Flag Holiday/Vacation and Mid-Term Break events with an unusually long span —
     // these lock Attendance and financial transactions for every day in the range,
     // so a mistyped end date here silently locks months of the calendar.
-    const spanDays = (!it.isTerm && (it.cat === 'holiday' || it.cat === 'break') && it.endDate)
+    const spanDays = (!it.isTerm && (it.cat === 'holiday' || it.cat === 'vacation' || it.cat === 'break') && it.endDate)
       ? Math.round((new Date(it.endDate) - new Date(it.date)) / 86400000) + 1
       : null;
-    const isSuspiciouslyLong = spanDays !== null && spanDays > 21;
+    const isSuspiciouslyLong = spanDays !== null && spanDays > (it.cat === 'vacation' ? 70 : 21); // vacations are naturally weeks long
     return `<div class="cal-tl-item ${it.isTerm?'is-term':''} ${isToday?'is-today':''}" ${isSuspiciouslyLong ? 'style="background:var(--red-light);border-radius:8px;padding:6px 8px;margin:2px -8px"' : ''}>
       <div class="cal-tl-dot"></div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;opacity:${isPast&&!isToday?0.55:1}">
@@ -35692,6 +35786,29 @@ function renderAcademicCalendar() {
       </div>
     </div>
 
+    ${(() => {
+      const reps = TERMS.map(t => termHolidayReport(t));
+      const rows = reps.map(r => {
+        const by = c => r.list.filter(h => h.category === c).reduce((a, h) => a + h.daysOff, 0);
+        return `<tr>
+          <td style="font-weight:600">${esc(r.term)}</td>
+          <td style="font-size:12px">${r.start && r.end ? esc(_fmtCalDate(r.start)) + ' → ' + esc(_fmtCalDate(r.end)) : '<span style="color:var(--muted)">Dates not set</span>'}</td>
+          <td style="text-align:center">${r.weekdays !== null ? r.weekdays : '—'}</td>
+          <td style="text-align:center">${r.start ? by('holiday') : '—'}</td>
+          <td style="text-align:center">${r.start ? by('break') : '—'}</td>
+          <td style="text-align:center">${r.start ? by('vacation') : '—'}</td>
+          <td style="text-align:center;font-weight:700;color:var(--green)">${r.schoolDays !== null ? r.schoolDays : '—'}</td>
+        </tr>`;
+      }).join('');
+      return `<div class="card" style="margin-bottom:20px">
+        <div class="card-header"><span class="card-title">🏫 School days per term</span></div>
+        <div style="padding:0 24px 16px">
+          <table><thead><tr><th>Term</th><th>Dates</th><th style="text-align:center">Weekdays</th><th style="text-align:center">Holiday days</th><th style="text-align:center">Mid-term break days</th><th style="text-align:center">Vacation days</th><th style="text-align:center">School days</th></tr></thead>
+          <tbody>${rows}</tbody></table>
+          <div style="font-size:11px;color:var(--muted);margin-top:6px">School days = Monday–Friday in the term, minus Holiday, Mid-Term Break and Vacation days (vacation day itself, and the term's last day, count as school days). This is the same number used for attendance "Out of" on report cards and on the Academic Intelligence dashboard.</div>
+        </div>
+      </div>`;
+    })()}
     <div class="card">
       <div class="card-header"><span class="card-title">📍 Timeline</span></div>
       <div style="padding:20px 24px 8px">
@@ -35759,9 +35876,9 @@ function saveCalEvent() {
   // Holiday/Vacation and Mid-Term Break events lock Attendance and financial
   // transactions for every day in their range — confirm before saving an
   // unusually long span so a mistyped end date doesn't silently lock months.
-  if ((category === 'holiday' || category === 'break') && endDate) {
+  if ((category === 'holiday' || category === 'vacation' || category === 'break') && endDate) {
     const spanDays = Math.round((new Date(endDate) - new Date(date)) / 86400000) + 1;
-    if (spanDays > 21) {
+    if (spanDays > (category === 'vacation' ? 70 : 21)) {
       if (!confirm(
         `⚠ This ${CAL_CAT_LABELS[category]} spans ${spanDays} days (${date} to ${endDate}).\n\n` +
         `Attendance and financial transactions will be locked for the ENTIRE period. ` +
@@ -36175,7 +36292,7 @@ function renderAttendance() {
       const dateStr = cursor.toISOString().slice(0, 10);
       if (dow === 0 || dow === 6) {
         skippedWeekend++;
-      } else if (getNonSchoolDayEvent(dateStr)) {
+      } else if (!isSchoolDay(dateStr)) { // same rule as the report card / dashboard / calendar
         skippedLocked++;
       } else {
         const k = attKey(cls, dateStr);
@@ -36362,7 +36479,7 @@ function renderAttendance() {
           <button class="btn btn-gold btn-sm" onclick="attBulkMark()">✓ Mark All Present</button>
           <button class="btn btn-outline btn-sm" onclick="attToggleBulkPanel()">Cancel</button>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:8px">Marks every student in ${selClass} Present for each school day (Mon–Fri) in the range. Weekends and any date locked by the Academic Calendar (Holiday/Vacation, Mid-Term Break) are skipped automatically.</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:8px">Marks every student in ${selClass} Present for each school day (Mon–Fri) in the range. Weekends and any date locked by the Academic Calendar (Holiday, Vacation, Mid-Term Break) are skipped automatically — except vacation day itself, which is a school day.</div>
       </div>` : ''}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
@@ -42802,7 +42919,22 @@ function aidSubjectAverages(term, clsFilter) {
   })).sort((a, b) => a.avg - b.avg);
 }
 
+// Attendance on the dashboard uses exactly the report-card figures: each student's
+// "present" out of the term's school days (weekdays minus holidays/breaks/vacation,
+// to date) — the same "Out of" for every student. Rate = all present ÷ all possible.
+function aidReportCardAttendance(clsFilter, term) {
+  const studs = enrolledAdmissions().filter(s => !clsFilter || s.cls === clsFilter);
+  let present = 0, possible = 0;
+  const perStudent = {};
+  studs.forEach(s => {
+    const a = kgAttendanceSummary(s.id, s.cls, term);
+    perStudent[s.id] = a;
+    present += a.present; possible += a.total;
+  });
+  return { present, possible, perStudent, rate: possible > 0 ? Math.round(present / possible * 100) : null };
+}
 function aidSchoolAttendanceRate(clsFilter, term) {
+  if (term) return aidReportCardAttendance(clsFilter, term).rate;
   const att = db.attendance || {};
   const prefix = clsFilter ? clsFilter.replace(/\s/g, '_') + '|' : null;
   let P = 0, total = 0;
@@ -42827,15 +42959,9 @@ function aidAttendancePerformanceLink(term, clsFilter) {
   const att = db.attendance || {};
   const students = (db.admissions || []).filter(s => !clsFilter || s.cls === clsFilter);
   const rows = students.map(s => {
-    const prefix = (s.cls || '').replace(/\s/g, '_') + '|';
-    let P = 0, total = 0;
-    Object.keys(att).forEach(k => {
-      if (!k.startsWith(prefix)) return;
-      if (term && !aidAttendanceKeyInTerm(k, term)) return;
-      const status = att[k] && att[k][s.id];
-      if (status) { total++; if (status === 'P') P++; }
-    });
-    const attRate = total > 0 ? (P / total) * 100 : null;
+    // same present / "Out of" as the report card
+    const a = term ? kgAttendanceSummary(s.id, s.cls, term) : { present: 0, total: 0 };
+    const attRate = a.total > 0 ? (a.present / a.total) * 100 : null;
     const perfAvg = aidStudentAverage(s, term);
     return { attRate, perfAvg };
   }).filter(r => r.attRate !== null && r.perfAvg !== null);
@@ -45313,6 +45439,34 @@ function aidMemoizeAnalyzers() {
   }
 }
 
+// ── Holidays & breaks scheduled in a term (Academic Calendar), for Academic Intelligence ──
+function termHolidayReport(term) {
+  const ti = (db.academicCalendar && db.academicCalendar.terms && db.academicCalendar.terms[term]) || {};
+  const events = ((db.academicCalendar && db.academicCalendar.events) || []).filter(e => e && (e.category === 'holiday' || e.category === 'vacation' || e.category === 'break') && e.date);
+  const weekdaysBetween = (a, b) => { let n = 0; const c = new Date(a + 'T00:00:00'), e = new Date(b + 'T00:00:00'); while (c <= e) { const d = c.getDay(); if (d !== 0 && d !== 6) n++; c.setDate(c.getDate() + 1); } return n; };
+  const list = events.map(e => {
+    const from = e.date, to = e.endDate || e.date;
+    if (ti.start && ti.end && (to < ti.start || from > ti.end)) return null; // not in this term
+    const a = ti.start && from < ti.start ? ti.start : from, b = ti.end && to > ti.end ? ti.end : to;
+    let off = 0; const c = new Date(a + 'T00:00:00'), z = new Date(b + 'T00:00:00');
+    while (c <= z) { const d = _isoDay(c), w = c.getDay(); if (w !== 0 && w !== 6 && !isSchoolDay(d)) off++; c.setDate(c.getDate() + 1); }
+    const vacDay = _isVacationEvent(e) && from >= (ti.start || from) && from <= (ti.end || from);
+    return { title: e.title || CAL_CAT_LABELS[e.category] || 'Holiday', category: _isVacationEvent(e) ? 'vacation' : e.category, from, to, daysOff: off, past: to < today(),
+      notes: (vacDay ? 'Vacation day (' + _fmtCalDate(from) + ') is a school day and is counted. ' : '') + (e.notes || e.description || '') };
+  }).filter(Boolean).sort((x, y) => x.from.localeCompare(y.from));
+  // ONE count for the whole system: termSchoolDayList() is what the report card's attendance
+  // "Out of", the Academic Intelligence dashboard and the Academic Calendar all use.
+  let weekdays = null, schoolDays = null, daysOff = 0;
+  if (ti.start && ti.end) {
+    weekdays = weekdaysBetween(ti.start, ti.end);
+    schoolDays = termSchoolDayList(term, '').length;
+    daysOff = weekdays - schoolDays;
+  }
+  const toDate = schoolDays !== null ? schoolDays : termSchoolDayList(term, '').length;
+  return { term, start: ti.start || '', end: ti.end || '', list, weekdays, schoolDays, daysOff, toDate, running: !!(ti.end && ti.end > today() && ti.start && ti.start <= today()) };
+}
+function _fmtCalDate(d) { return d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }) : ''; }
+
 function renderAcademicIntelligence() {
   try { aidMemoizeAnalyzers(); } catch (e) {}
   ensurePage('academicintelligence', 'aid-inner');
@@ -45538,6 +45692,34 @@ function renderAcademicIntelligence() {
             }).join('')}
           </div>
         </div>` : ''}
+      </div>`;
+      })()}
+
+      ${(() => {
+        const hr = termHolidayReport(selectedTerm);
+        const rows = hr.list.map(h => `<tr style="${h.past ? 'opacity:.7' : ''}">
+            <td><b>${esc(h.title)}</b>${h.notes ? `<div style="font-size:11px;color:var(--muted)">${esc(h.notes)}</div>` : ''}</td>
+            <td><span class="badge badge-cat-${h.category}">${CAL_CAT_ICONS[h.category] || ''} ${CAL_CAT_LABELS[h.category] || h.category}</span></td>
+            <td>${esc(_fmtCalDate(h.from))}</td>
+            <td>${h.to !== h.from ? esc(_fmtCalDate(h.to)) : '—'}</td>
+            <td style="text-align:center;font-weight:700">${h.daysOff}</td>
+            <td style="font-size:11px;color:var(--muted)">${h.past ? 'Done' : 'Upcoming'}</td>
+          </tr>`).join('');
+        return `<div class="aid-section">
+        <div class="aid-section-title">📅 Holidays, breaks & vacation in ${esc(selectedTerm)}</div>
+        ${hr.start && hr.end ? `<div class="sr-stat-row">
+          <div class="sr-stat-card"><div class="sr-stat-value" style="font-size:15px">${esc(_fmtCalDate(hr.start))}<br>→ ${esc(_fmtCalDate(hr.end))}</div><div class="sr-stat-label">Term dates</div></div>
+          <div class="sr-stat-card"><div class="sr-stat-value">${hr.weekdays}</div><div class="sr-stat-label">Weekdays (Mon–Fri)</div></div>
+          <div class="sr-stat-card"><div class="sr-stat-value" style="color:var(--red)">${hr.daysOff}</div><div class="sr-stat-label">Days lost to holidays & breaks</div></div>
+          <div class="sr-stat-card"><div class="sr-stat-value" style="color:var(--green)">${hr.toDate}</div><div class="sr-stat-label">Total school days (report card "Out of")</div></div>
+        </div>
+        ${(() => { const rc = aidReportCardAttendance(clsFilter, selectedTerm); return rc.possible ? `<div style="font-size:12px;color:var(--navy);margin-top:8px">📋 ${clsFilter ? esc(clsFilter) : 'School'} attendance: <b>${rc.present}</b> student-days present out of <b>${rc.possible}</b> (${rc.rate}%) — every student counted out of <b>${hr.toDate}</b> school days, as on their report card.</div>` : ''; })()}` : `<div class="aid-callout aid-callout-danger">⚠ ${esc(selectedTerm)} has no start / end dates in the Academic Calendar, so every holiday on the calendar is listed below and the school days can't be counted. Set the term dates in Academic Calendar.</div>`}
+        ${hr.list.length ? `<table class="sr-table" style="margin-top:12px">
+          <thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th style="text-align:center">School days off</th><th></th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr style="font-weight:700"><td colspan="4">${hr.list.length} holiday${hr.list.length === 1 ? '' : 's'} / break${hr.list.length === 1 ? '' : 's'} scheduled</td><td style="text-align:center">${hr.list.reduce((a, h) => a + h.daysOff, 0)}</td><td></td></tr></tfoot>
+        </table>` : `<div style="font-size:12.5px;color:var(--muted);margin-top:10px">No holidays or breaks are scheduled in ${esc(selectedTerm)}. Add them in Academic Calendar as <b>Holiday</b>, <b>Vacation</b> or <b>Mid-Term Break</b> events.</div>`}
+        <div style="font-size:11px;color:var(--muted);margin-top:6px">From the Academic Calendar. These days are left out of the attendance "Out of" total on report cards. Vacation day (the day school vacates) is a school day and is counted.</div>
       </div>`;
       })()}
 
