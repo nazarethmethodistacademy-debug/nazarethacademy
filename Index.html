@@ -6338,7 +6338,9 @@
         </div>
       </div>
 
+      <div id="dash-pay-security"></div>
       <div id="dash-best-teacher"></div>
+      <div id="dash-best-students"></div>
       <div id="dash-term-banner"></div>
       <div id="dash-birthday-banner"></div>
       <div id="dash-home-shortcuts" class="dash-home-shortcuts" aria-label="Home shortcuts"></div>
@@ -7053,11 +7055,12 @@
 
       <!-- ── STATUTORY CONTRIBUTIONS TAB ── -->
       <div id="pr-panel-statutory" style="display:none">
+        <div id="pr-dues-statutory"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
           <div class="card">
             <div class="card-header"><span class="card-title">SSNIT Contributions (Tier 1 — 12.5%)</span></div>
             <div style="padding:14px 20px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--border)">
-              Employee: 5.5% · Employer: 12.5% of basic salary. Employer 12.5% includes Tier 1 (10%) credited to SSNIT Trust Fund and Tier 2 (3%) to employee's pension scheme.
+              Employee 5.5% + employer 13% of basic salary = 18.5%: 13.5% goes to SSNIT (Tier 1) and 5% to the employee's Tier 2 pension scheme.
             </div>
             <table>
               <thead>
@@ -7089,6 +7092,7 @@
 
       <!-- ── PAYE TAB ── -->
       <div id="pr-panel-paye" style="display:none">
+        <div id="pr-dues-paye"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
           <div class="card">
             <div class="card-header"><span class="card-title">Ghana PAYE Tax Bands (2024/25)</span></div>
@@ -7256,7 +7260,7 @@
         <div style="font-weight:600;color:var(--navy);margin-bottom:10px">📊 Recalculated Figures</div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
           <div><div style="color:var(--muted);margin-bottom:2px">Gross Pay</div><div id="pr-el-p-gross" style="font-weight:700;color:var(--navy)">—</div></div>
-          <div><div style="color:var(--muted);margin-bottom:2px">Emp SSNIT 1%</div><div id="pr-el-p-ssnit" style="font-weight:700;color:var(--amber)">—</div></div>
+          <div><div style="color:var(--muted);margin-bottom:2px">Emp SSNIT 5.5%</div><div id="pr-el-p-ssnit" style="font-weight:700;color:var(--amber)">—</div></div>
           <div><div style="color:var(--muted);margin-bottom:2px">PAYE</div><div id="pr-el-p-paye" style="font-weight:700;color:var(--red)">—</div></div>
           <div><div style="color:var(--muted);margin-bottom:2px">Net Pay</div><div id="pr-el-p-net" style="font-weight:700;color:var(--green)">—</div></div>
         </div>
@@ -7277,7 +7281,7 @@
       <button class="modal-close" onclick="closeModal('pr-run-modal')">✕</button>
     </div>
     <div style="padding:14px 20px;background:var(--amber-light);border-bottom:1px solid rgba(184,122,16,0.25);font-size:12px;color:var(--amber)" id="pr-run-scope-hint">
-      ⚠ This will compute gross pay, SSNIT (1% employee / 12.5% employer), Tier 2 (4.5% employee / 0.5% employer), and PAYE for all <strong>Active</strong> employees for the selected period.
+      ⚠ This will compute gross pay, SSNIT (1% employee / 12.5% employer), Tier 2 (4.5% employee / 0.5% employer), and PAYE (GRA bands for the month chosen, on gross minus the employee's 5.5%) for all <strong>Active</strong> employees for the selected period.
     </div>
     <div class="form-grid three" style="padding:20px">
       <div class="form-group full"><label>Run For *</label>
@@ -9484,6 +9488,8 @@ const DB_SEED = {
   ],
   nextBankAccountId: 2,
   bankLedger: [],       // [{id, date, direction:'in'|'out', category, desc, ref, amount, notes, recordedBy, bankAccountId}]
+  statutoryPayments: [], // PAYE paid to GRA / SSNIT paid to SSNIT: [{id, date, kind:'PAYE'|'SSNIT', period, amount, mode, bankAccountId, chequeNo, ref, notes, recordedBy}]
+  nextStatPayId: 1,
   nextBankId: 1,
   bankReconciliations: [], // [{id, date, statementBalance, systemBalance, difference, notes, reconciledBy, bankAccountId}]
   // ── GENERAL LEDGER (double-entry) — auto-posted from every transaction type below,
@@ -10339,7 +10345,19 @@ async function executeCloseYear() {
     delete newDb.__archived; // new year is not archived
 
     if (fbDb) {
-      await fbDb.ref('nazareth_academy/' + newYearKey).set(newDb);
+      // The shared data (everything except the server-only staff/payroll keys)…
+      const _cyUp = {};
+      Object.keys(newDb).forEach(k => { if (!FB_LOCKED_KEYS.includes(k)) _cyUp[k] = newDb[k] === undefined ? null : newDb[k]; });
+      await fbDb.ref('nazareth_academy/' + newYearKey).update(sanitizeUndefined(_cyUp));
+      // …then the staff list and pay details, copied by the server
+      if (cfStartYearPayroll) {
+        try {
+          const r = await cfStartYearPayroll({ fromYear: ACTIVE_YEAR, toYear: newYearKey });
+          _cyLog('👥', (r.data && r.data.employees || 0) + ' staff record(s) and their pay details copied to the new year');
+        } catch (e) {
+          _cyLog('⚠', 'Staff and pay details could not be copied (' + ((e && e.message) || e) + ') — deploy the new Cloud Functions, then add staff again or contact support');
+        }
+      }
     }
     _cyLog('🗂️', 'New year ' + yearKeyToDisplay(newYearKey).long + ' created with fresh records');
     _cyLog('📊', 'Retained Earnings b/f rolled forward: GHS ' + fmt(_cyNewRetainedBF) + ' (previous b/f + this year\'s ' + (_cyNetSurplus>=0?'surplus':'deficit') + ')');
@@ -12088,6 +12106,91 @@ let _isSaving = false; // prevents re-render loop when we're the one saving
 // every other save too if these were included alongside everything else.
 const FB_LOCKED_KEYS = ['employees', 'nextEmpId', 'payrollRuns', 'nextPrId'];
 
+// ── PRIVATE PAYROLL AREA ──
+// Pay details (salary, allowances, bank, SSNIT, TIN, exemptions) and posted payroll
+// runs live in nazareth_private/<year>, which only Admin and Bursar can read
+// (database.rules.json). Everyone else gets the staff directory only.
+const PAY_FIELDS = ['salary', 'transport', 'housing', 'otherAllow', 'bank', 'account', 'ssnit', 'tin',
+  'tier2Scheme', 'exemptSsnit', 'exemptTier2', 'exemptPaye', 'notes'];
+let _priv = null, _privPath = null;
+function canSeePay() { return !!(currentUser && ['Admin', 'Bursar'].includes(currentUser.role)); }
+function privatePath() { return 'nazareth_private/' + (typeof ACTIVE_YEAR !== 'undefined' ? ACTIVE_YEAR : ''); }
+/** Put the private pay details into db (Admin/Bursar), or make sure none are held (everyone else). */
+function applyPrivateData() {
+  if (!canSeePay()) {
+    // Strip any pay details an old offline copy may still hold on this device
+    if (Array.isArray(db.employees)) db.employees = db.employees.map(e => {
+      if (!e || !PAY_FIELDS.some(k => k in e)) return e;
+      const c = Object.assign({}, e); PAY_FIELDS.forEach(k => delete c[k]); return c;
+    });
+    return;
+  }
+  if (!_priv) return;
+  const pay = _priv.employeePay || {};
+  if (Object.keys(pay).length && Array.isArray(db.employees)) {
+    db.employees = db.employees.map(e => (e && pay[e.id]) ? Object.assign({}, e, pay[e.id]) : e);
+  }
+  if (_priv.migrated) {
+    db.payrollRuns = Array.isArray(_priv.payrollRuns) ? _priv.payrollRuns.filter(Boolean) : Object.values(_priv.payrollRuns || {});
+    db.nextPrId = typeof _priv.nextPrId === 'number' ? _priv.nextPrId : 1;
+  }
+}
+/** Admin/Bursar: listen to the private area for the active year (re-attaches when the year changes). */
+function ensurePrivateListener() {
+  if (typeof fbDb === 'undefined' || !fbDb) return;
+  const want = canSeePay() ? privatePath() : null;
+  if (want === _privPath) return;
+  if (_privPath) { try { fbDb.ref(_privPath).off(); } catch (e) {} }
+  _privPath = want; _priv = null;
+  if (!want) { applyPrivateData(); return; }
+  fbDb.ref(want).on('value', snap => {
+    if (want !== _privPath) return;
+    _priv = snap.val() || {};
+    applyPrivateData();
+    try {
+      const pg = document.querySelector('.page.active');
+      if (pg && pg.id === 'page-payroll' && typeof renderPayroll === 'function') preserveScroll(() => renderPayroll());
+    } catch (e) {}
+    try { if (typeof renderPaySecurityNotice === 'function') renderPaySecurityNotice(); } catch (e) {}
+  }, err => { console.warn('[private] cannot read ' + want, err && err.code); _priv = null; });
+}
+/** True when this year still has pay details or payroll runs in the shared area. */
+function payDataNeedsSecuring() {
+  if (!canSeePay() || !_priv) return false;
+  if (!_priv.migrated) return true;
+  return false;
+}
+async function securePayrollDataNow() {
+  if (!currentUser || currentUser.role !== 'Admin') { toast('⛔ Only an Admin can do this', 'error'); return; }
+  if (!cfSecurePayrollData) { toast('⚠ Cannot reach the server', 'error'); return; }
+  if (!confirm('Move salaries, bank details and payroll runs for ' + (typeof yearKeyToDisplay === 'function' ? yearKeyToDisplay(ACTIVE_YEAR).long : ACTIVE_YEAR) + ' into the private payroll area?\n\nOnly Admin and Bursar will be able to see them. Nothing is deleted.')) return;
+  try {
+    toast('⏳ Securing payroll data…');
+    const { data } = await cfSecurePayrollData({ yearKey: ACTIVE_YEAR });
+    toast('🔒 Payroll data secured — ' + (data.movedPay || 0) + ' staff pay record(s), ' + (data.movedRuns || 0) + ' payroll run(s) moved', 'success');
+  } catch (e) {
+    toast('⚠ Could not secure payroll data: ' + ((e && e.message) || e) + ' — are the new Cloud Functions deployed?', 'error');
+  }
+}
+function renderPaySecurityNotice() {
+  const el = document.getElementById('dash-pay-security');
+  if (!el) return;
+  if (!(currentUser && currentUser.role === 'Admin' && payDataNeedsSecuring())) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;padding:10px 14px;border-radius:10px;background:var(--amber-light);border:1px solid rgba(151,100,13,.35);color:var(--amber);font-size:12.5px">
+    <span style="font-size:18px">🔒</span>
+    <div style="flex:1"><b>Salaries and payroll can still be seen by every user.</b> Move them to the private payroll area so only Admin and Bursar can see them.</div>
+    <button class="btn btn-sm btn-gold" onclick="securePayrollDataNow()">Secure payroll data</button></div>`;
+}
+
+/** Write a whole year's data without touching the server-only keys (a plain set() of the year is refused by the rules). */
+function fbWriteYear(path, obj) {
+  const up = {};
+  Object.keys(obj || {}).forEach(k => { if (!FB_LOCKED_KEYS.includes(k)) up[k] = obj[k] === undefined ? null : obj[k]; });
+  // keys the server has but this copy doesn't: remove them, like set() did
+  try { Object.keys(_lastSavedSnapshot || {}).forEach(k => { if (!(k in up) && !FB_LOCKED_KEYS.includes(k) && k !== 'usageLog') up[k] = null; }); } catch (e) {}
+  return fbDb.ref(path).update(typeof sanitizeUndefined === 'function' ? sanitizeUndefined(up) : up);
+}
+
 // ── Change-tracking baseline for saveDb() ──
 // Every one of the ~130 call sites for saveDb() used to trigger a write of
 // the ENTIRE database, every time — a single attendance toggle re-sent every
@@ -13407,6 +13510,7 @@ function initDb(callback) {
     // whether this is the first load this session or a fresh load after
     // switching academic year, saveDb() needs an accurate "what does Firebase
     // actually have right now" snapshot to diff future saves against.
+    try { ensurePrivateListener(); applyPrivateData(); } catch (e) { console.warn('private data', e); }
     refreshSaveSnapshot();
     // Put this device's unsent changes back on top of the fresh server data, then send them.
     const _unsentKeys = Object.keys(_unsent);
@@ -13485,6 +13589,7 @@ function initDb(callback) {
           staffdatabase: renderStaffDatabase,
           staffrecords: function(){ renderStaffRecords(); },
           actionportal: function(){ renderActionPortal(); },
+          beststudents: function(){ renderBestStudents(); },
           parentdatabase: renderParentDatabase,
           weeklyreport: renderWeeklyReport,
           staffleave: renderStaffLeave,
@@ -14132,6 +14237,8 @@ function runInvariantChecks(dataObj) {
     ));
   }
 
+  if (dataObj === db) { try { _invAcademicChecks(checks); } catch (e) { console.warn('academic checks', e); } }
+  if (dataObj === db) { try { _invMoneyChecks(checks); } catch (e) { console.warn('money checks', e); } }
   const failed = checks.filter(c => !c.ok && c.severity === 'high');
   const warned = checks.filter(c => !c.ok && c.severity === 'warn');
   const result = {
@@ -14145,6 +14252,113 @@ function runInvariantChecks(dataObj) {
   return result;
 }
 
+/** Payroll, bank and cash checks (added to the integrity report). */
+function _invMoneyChecks(checks) {
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  // 1. Payroll lines add up, and PAYE / SSNIT match the GRA rules for their month
+  if (typeof payrollLineFor === 'function' && (db.payrollRuns || []).length) {
+    let sumBad = 0, taxOff = 0, taxOver = 0; const sumS = [], taxS = [];
+    const empById = {}; (db.employees || []).forEach(e => { if (e) empById[e.id] = e; });
+    (db.payrollRuns || []).forEach(run => (run && run.lines || []).forEach(l => {
+      if (!l) return;
+      const name = (empById[l.empId] || {}).name || l.empId, per = run.month + ' ' + run.year;
+      const gross = r2((l.basic || 0) + (l.allowances || 0));
+      const net = r2(gross - (l.empSsnit || 0) - (l.empTier2 || 0) - (l.paye || 0) - (l.otherDed || 0));
+      if (Math.abs(gross - r2(l.gross)) > 0.011 || Math.abs(net - r2(l.net)) > 0.011) { sumBad++; if (sumS.length < 3) sumS.push(name + ' ' + per); }
+      const e = empById[l.empId] || {};
+      const want = payrollLineFor({ id: l.empId, salary: l.basic, transport: l.allowances, exemptSsnit: l.ssnitStatus === 'Exempt', exemptTier2: l.tier2Status === 'Exempt', exemptPaye: l.payeStatus === 'Exempt' || e.exemptPaye },
+        payePeriodDate(run.month, run.year), l.otherDed);
+      const dPaye = r2((l.paye || 0) - want.paye), dSsnit = r2((l.empSsnit || 0) + (l.empTier2 || 0) - want.empSsnit - want.empTier2);
+      if (Math.abs(dPaye) > 0.011 || Math.abs(dSsnit) > 0.011) {
+        taxOff++; if (dPaye > 0) taxOver = r2(taxOver + dPaye);
+        if (taxS.length < 3) taxS.push(name + ' ' + per + ': PAYE ' + fmt(l.paye || 0) + ', should be ' + fmt(want.paye));
+      }
+    }));
+    checks.push(_invResult('payroll_sums', 'Payroll lines add up (gross − deductions = net)', sumBad === 0,
+      sumBad === 0 ? 'Every payslip adds up' : sumBad + ' payslip(s) don\'t add up — e.g. ' + sumS.join('; '), 'high'));
+    checks.push(_invResult('payroll_gra', 'Posted PAYE and SSNIT match the GRA rules for their month', taxOff === 0,
+      taxOff === 0 ? 'Every posted payslip matches the GRA bands for its month'
+        : taxOff + ' payslip(s) were worked out with the old calculation' + (taxOver ? ' (GHS ' + fmt(taxOver) + ' PAYE over-deducted in total)' : '') + ' — e.g. ' + taxS.join('; ') + '. Edit the line on the Wages tab to recalculate it', 'warn'));
+  }
+  // 2. Bank balance in the General Ledger equals the bank balance from transactions
+  try {
+    const cp = computeCashPosition(db);
+    const glBank = r2(getAccountLedgerBalance('1020')), glMomo = r2(getAccountLedgerBalance('1030')), glCash = r2(getAccountLedgerBalance('1010'));
+    const dB = r2(glBank - cp.bank), dM = r2(glMomo - cp.momo);
+    checks.push(_invResult('bank_vs_gl', 'Bank and Mobile Money balances agree with the General Ledger', Math.abs(dB) < 0.01 && Math.abs(dM) < 0.01,
+      Math.abs(dB) < 0.01 && Math.abs(dM) < 0.01 ? 'Bank GHS ' + fmt(glBank) + ' · Mobile Money GHS ' + fmt(glMomo) + ' — both agree'
+        : (Math.abs(dB) >= 0.01 ? 'Bank: ledger GHS ' + fmt(glBank) + ' vs transactions GHS ' + fmt(cp.bank) + ' (difference ' + fmt(dB) + ')' : '') +
+          (Math.abs(dB) >= 0.01 && Math.abs(dM) >= 0.01 ? ' · ' : '') +
+          (Math.abs(dM) >= 0.01 ? 'Mobile Money: ledger GHS ' + fmt(glMomo) + ' vs transactions GHS ' + fmt(cp.momo) + ' (difference ' + fmt(dM) + ')' : '') +
+          '. Usually an opening balance or a transaction entered in only one of the two places — check the General Ledger for that amount', 'warn'));
+    // 3. Cash in hand can't go below zero
+    if (glCash < -0.01) checks.push(_invResult('cash_negative', 'Cash in hand is not below zero', false,
+      'The ledger shows GHS ' + fmt(glCash) + ' cash in hand — more cash was paid out than received. Look for a payment recorded as Cash that was really paid by bank or MoMo', 'warn'));
+    else checks.push(_invResult('cash_negative', 'Cash in hand is not below zero', true, 'Cash in hand GHS ' + fmt(glCash)));
+    // 4. Bank accounts add up to Cash at Bank
+    if (typeof cashAtBankSubAccounts === 'function') {
+      const subs = cashAtBankSubAccounts();
+      if (subs.length > 1) {
+        const subTot = r2(subs.reduce((a, b) => a + (Number(b.balance) || 0), 0)), d = r2(glBank - subTot);
+        checks.push(_invResult('bank_accounts_sum', 'Each bank account adds up to Cash at Bank', Math.abs(d) < 0.01,
+          Math.abs(d) < 0.01 ? subs.length + ' bank accounts total GHS ' + fmt(subTot) : 'Bank accounts total GHS ' + fmt(subTot) + ' but Cash at Bank is GHS ' + fmt(glBank) + ' — some bank entries aren\'t linked to a bank account', 'warn'));
+      }
+    }
+  } catch (e) { console.warn('money checks', e); }
+}
+/** Grade, report-card and leave calculation checks (added to the integrity report). */
+function _invAcademicChecks(checks) {
+  const r2 = v => Math.round(v * 100) / 100;
+  const admById = {}; (db.admissions || []).forEach(a => { if (a && a.id != null) admById[a.id] = a; });
+  let gs; try { gs = gradingSetup(); } catch (e) { return; }
+  // 1. Report card weights add up to 100%
+  try {
+    const w = reportWeights();
+    if (w.active) {
+      const tot = r2((Number(w.classPct) || 0) + (Number(w.examPct) || 0) + (w.feeders || []).reduce((a, c) => a + (Number(c.weight) || 0), 0));
+      checks.push(_invResult('rc_weights', 'Report card weights add up to 100%', Math.abs(tot - 100) < 0.01,
+        Math.abs(tot - 100) < 0.01 ? 'Class Score ' + r2(w.classPct) + '% + Final Exams ' + r2(w.examPct) + '%' + ((w.feeders || []).length ? ' + other parts' : '') + ' = 100%' : 'They add up to ' + tot + '% — fix in Settings → Assessment Categories → Report Card Weighting', 'high'));
+    }
+  } catch (e) {}
+  // 2. Class / exam scores within their maximums
+  let over = 0, neg = 0, orphan = 0; const overS = [], orphanS = [];
+  Object.keys(db.grades || {}).forEach(k => {
+    const g = db.grades[k]; if (!g) return;
+    const sid = k.split('|')[0], st = admById[sid];
+    if (!st) { orphan++; if (orphanS.length < 3) orphanS.push(k); return; }
+    const cs = g.classScore, ex = g.examScore;
+    if ((cs != null && cs !== '' && Number(cs) < 0) || (ex != null && ex !== '' && Number(ex) < 0)) neg++;
+    if ((cs != null && cs !== '' && Number(cs) > gs.classScoreMax + 0.01) || (ex != null && ex !== '' && Number(ex) > gs.examScoreMax + 0.01)) {
+      over++; if (overS.length < 3) overS.push(st.name + ' (' + k.split('|')[2] + ')');
+    }
+  });
+  checks.push(_invResult('grades_range', 'Class and exam scores are within their maximum', over === 0 && neg === 0,
+    over === 0 && neg === 0 ? 'Every Class Score ≤ ' + gs.classScoreMax + ' and Final Exams ≤ ' + gs.examScoreMax
+      : (over ? over + ' above the maximum (e.g. ' + overS.join('; ') + ')' : '') + (over && neg ? ' · ' : '') + (neg ? neg + ' negative' : ''), 'high'));
+  // 3. Marks for each part within what it was marked out of
+  let cOver = 0; const cOverS = [];
+  Object.keys(db.gradeComponents || {}).forEach(k => {
+    const c = db.gradeComponents[k]; if (!c || c.score == null || c.score === '') return;
+    const parts = k.split('|'), sid = parts[0], sub = parts[1], term = parts[2], cat = parts.slice(3).join('|'), st = admById[sid];
+    if (!st) return;
+    let max; try { max = markedOutOf(cat, st.cls, term, sub); } catch (e) { return; }
+    if (max && (Number(c.score) > max + 0.01 || Number(c.score) < 0)) { cOver++; if (cOverS.length < 3) cOverS.push(st.name + ' ' + cat + ' ' + c.score + '/' + max); }
+  });
+  checks.push(_invResult('marks_range', 'Marks are within what each part is marked out of', cOver === 0,
+    cOver === 0 ? 'All Mid Term / Homework / Classwork / Project / skill marks are in range' : cOver + ' mark(s) above their total — e.g. ' + cOverS.join('; ') + '. Correct them in Grade Entry', 'high'));
+  // 4. Grades for students who are no longer on the register
+  checks.push(_invResult('grades_orphan', 'Every grade belongs to a student on the register', orphan === 0,
+    orphan === 0 ? 'No stray grades' : orphan + ' grade record(s) for a deleted student — they don\'t show on any report card', 'warn'));
+  // 5. Leave and permission days match the school calendar (weekends and holidays not counted)
+  let lv = 0; const lvS = [];
+  (db.staffLeave || []).forEach(l => {
+    if (!l || !l.startDate || !l.endDate || l.partDay || String(l.status || '').toLowerCase() === 'rejected') return;
+    const d = slWorkdays(l.startDate, l.endDate);
+    if (Number(l.days) !== d) { lv++; if (lvS.length < 3) { const e = (db.employees || []).find(x => x.id === l.empId); lvS.push((e ? e.name : 'staff') + ' ' + l.startDate + ': saved ' + l.days + ', should be ' + d); } }
+  });
+  checks.push(_invResult('leave_days', 'Leave and permission days match the school calendar', lv === 0,
+    lv === 0 ? 'Every leave record counts school days only' : lv + ' record(s) counted a holiday or weekend — e.g. ' + lvS.join('; '), 'warn'));
+}
 /** Compact HTML strip for embedding on Dashboard / Workflow / Trial Balance. */
 function renderInvariantBanner(opts) {
   opts = opts || {};
@@ -14164,7 +14378,7 @@ function renderInvariantBanner(opts) {
   const border = failN ? 'rgba(184,64,64,0.35)' : 'rgba(151,100,13,0.35)';
   const color = failN ? 'var(--red)' : 'var(--amber)';
   const title = failN
-    ? `⚠ ${failN} bookkeeping invariant${failN !== 1 ? 's' : ''} failed`
+    ? `⚠ ${failN} integrity check${failN !== 1 ? 's' : ''} failed`
     : `⚠ ${warnN} integrity warning${warnN !== 1 ? 's' : ''}`;
   const detailRows = showDetails
     ? result.checks.filter(c => !c.ok).map(c =>
@@ -14178,7 +14392,7 @@ function renderInvariantBanner(opts) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <div>
         <div style="font-weight:700;font-size:13px">${title}</div>
-        <div style="font-size:11.5px;margin-top:3px;color:var(--muted)">Automated checks — Trial Balance, fee totals, and GL alignment</div>
+        <div style="font-size:11.5px;margin-top:3px;color:var(--muted)">Automated checks — Trial Balance, fee totals, GL alignment, grades, report card weights and leave days</div>
       </div>
       <button class="btn btn-outline btn-sm" onclick="openInvariantReport()">🔍 Full report</button>
     </div>
@@ -14901,7 +15115,7 @@ const pageTitles = {
   expenses:'Expense Tracker', pettycash:'Petty Cash', feedingbudget:'Feeding Expenditure Budget', bankaccount:'Bank Account', groupaccounts:'Group Accounts', income:'Statement of Comprehensive Income', weeklyreport:'Weekly Report',
   chartofaccounts:'Chart of Accounts', generalledger:'General Ledger', trialbalance:'Trial Balance', budgeting:'Budgeting', schoolshop:'School Shop', compliance:'Compliance',
   expenseledgers:'Expense Ledgers',
-  schoolstructure:'School Structure', staffdatabase:'Teachers & Staff Database', staffrecords:'Staff Records', actionportal:'Student Action Portal', parentdatabase:'Parent Database', appraisals:'Performance Appraisal', staffperformance:'Staff Performance Report', teacherexternal:'Teachers External Assessments', training:'Training & Development',
+  schoolstructure:'School Structure', staffdatabase:'Teachers & Staff Database', staffrecords:'Staff Records', actionportal:'Student Action Portal', beststudents:'Best Students', parentdatabase:'Parent Database', appraisals:'Performance Appraisal', staffperformance:'Staff Performance Report', teacherexternal:'Teachers External Assessments', training:'Training & Development',
   feeschedule:'Fee Schedule', feedingschedule:'Feeding Revenue', stats:'Statistical Report', myappraisal:'My Appraisal', votebestteacher:'Vote: Best Teacher', myworkspace:'My Workspace', staffdirectory:'Staff Directory', accesscontrol:'Access Control',
   export:'Export to Excel', backup:'Backup & Restore',
   balancesheet:'Balance Sheet', assetmanagement:'Asset Management', cashflow:'Statement of Cash Flows', reportcard:'Report Cards', classanalytics:'Class Analytics', studentperformance:'Student Performance Report', skillsreport:'Student Assessment Report', skillsclass:'Class-by-Class Assessment',
@@ -14960,6 +15174,7 @@ const MODULE_DEFS = {
       { icon:'🎓', label:'Class Analytics',      page:'classanalytics' },
       { icon:'📈', label:'Student Performance',  page:'studentperformance' },
       { icon:'🚨', label:'Student Action Portal', page:'actionportal' },
+      { icon:'🏅', label:'Best Students', page:'beststudents' },
       { icon:'📅', label:'Attendance',           page:'attendance' },
       { icon:'📊', label:'Attendance Report',    page:'attendancereport' },
       { icon:'📝', label:'Report Cards',         page:'reportcard' },
@@ -15036,6 +15251,7 @@ const MODULE_DEFS = {
       { icon:'🎓', label:'Grading Setup',      action:'openGradingSetupModal', adminOnly:true },
       { icon:'📝', label:'Assessment Categories', action:'openGradeCatsModal', adminOnly:true },
       { icon:'🗒️', label:'Report Card Traits & Remarks', action:'openRcTraitsSetup', adminOnly:true },
+      { icon:'🔒', label:'Secure Payroll Data', action:'securePayrollDataNow', adminOnly:true },
       { icon:'🏆', label:'Best Teacher of the Term', action:'openBestTeacherSetup', adminOnly:true },
       { icon:'⏰', label:'Attendance Alerts & Clock-in Rules', action:'openAttendanceRulesSetup', adminOnly:true },
       { icon:'🏠', label:'Section/House Setup', action:'openHouseSetupModal', adminOnly:true },
@@ -15170,6 +15386,7 @@ const _dynamicPages = {
   staffdatabase:    'sd-inner',
   staffrecords:     'sr2-inner',
   actionportal:     'ap2-inner',
+  beststudents:     'bs-inner',
   parentdatabase:   'pdb-inner',
   weeklyreport:     'wr-inner',
   feedingbudget:    'fbe-inner',
@@ -15337,6 +15554,7 @@ function navigate(page, _isBack) {
   if (page === 'schoolstructure') renderSchoolStructure();
   if (page === 'staffdatabase') renderStaffDatabase();
   if (page === 'actionportal') safeRender('actionportal', function(){ renderActionPortal(); });
+  if (page === 'beststudents') safeRender('beststudents', function(){ renderBestStudents(); });
   if (page === 'staffrecords') safeRender('staffrecords', function(){ renderStaffRecords(); });
   if (page === 'parentdatabase') renderParentDatabase();
   if (page === 'weeklyreport') renderWeeklyReport();
@@ -17515,11 +17733,13 @@ function currentBestTeacher() {
 }
 function renderBestTeacherBanner() {
   const host = document.getElementById('dash-best-teacher');
-  if (!host) return;
+  if (host) host.innerHTML = bestTeacherBannerHtml();
+}
+function bestTeacherBannerHtml() {
   const b = currentBestTeacher();
-  if (!b) { host.innerHTML = ''; return; }
+  if (!b) return '';
   const initials = String(b.name || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-  host.innerHTML = `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:18px;padding:16px 20px;border-radius:14px;
+  return `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:18px;padding:16px 20px;border-radius:14px;
       background:linear-gradient(120deg,var(--navy) 0%,#1d3a6b 100%);color:#fff;box-shadow:0 6px 18px rgba(18,40,76,.18);position:relative;overflow:hidden">
     <div style="position:absolute;right:-20px;top:-30px;font-size:130px;opacity:.07;pointer-events:none">🏆</div>
     ${b.photo
@@ -17638,6 +17858,121 @@ function btRemove() {
   toast('Removed');
 }
 
+// ══════════════ BEST STUDENTS (dashboard + Best Students portal) ══════════════
+// "Best" uses exactly the overall average the report card uses for Overall Position
+// (average of the student's subject totals for the term), so all three always agree.
+// Lower Primary = Basic 1–3, Upper Primary = Basic 4–6.
+const BS_SECTIONS = [
+  { key: 'early', label: 'Nursery & KG', icon: '🧸', test: c => /^(Nursery|KG)\s*\d/i.test(c) },
+  { key: 'lower', label: 'Lower Primary', icon: '📗', test: c => /^Basic\s*[1-3]$/i.test(c) },
+  { key: 'upper', label: 'Upper Primary', icon: '📘', test: c => /^Basic\s*[4-6]$/i.test(c) },
+  { key: 'jhs',   label: 'JHS',           icon: '📕', test: c => /^(JHS|Basic\s*[7-9])/i.test(c) }
+];
+function bsSectionOf(cls) { const s = BS_SECTIONS.find(x => x.test(String(cls || '').trim())); return s ? s.key : 'other'; }
+function bsClassRanking(cls, term) {
+  const subs = subjectsForClass(cls);
+  return (db.admissions || []).filter(x => x.cls === cls && ['Admitted', 'Continuing', 'Scholarship'].includes(x.status)).map(x => {
+    const scores = subs.map(sub => { const g = getGrade(x.id, sub.id, term); return g ? g.score : null; }).filter(v => v !== null);
+    const avg = scores.length ? scores.reduce((a, v) => a + v, 0) / scores.length : null;
+    return { student: x, avg, subjects: scores.length, cls };
+  }).filter(r => r.avg !== null).sort((a, b) => b.avg - a.avg)
+    .map((r, i, arr) => Object.assign(r, { avg: Math.round(r.avg * 10) / 10, pos: 1 + arr.filter(o => o.avg > r.avg).length }));
+}
+/** Term to show: the current term if it has marks, otherwise the latest term that has. */
+function bsDefaultTerm() {
+  const cur = (typeof getCurrentTermStatus === 'function' && getCurrentTermStatus().term) || TERMS[0];
+  const has = t => CLASSES.some(c => bsClassRanking(c, t).length);
+  if (has(cur)) return cur;
+  for (let i = TERMS.indexOf(cur) - 1; i >= 0; i--) if (has(TERMS[i])) return TERMS[i];
+  return cur;
+}
+function bestStudentsData(term) {
+  const perClass = CLASSES.map(cls => ({ cls, section: bsSectionOf(cls), ranking: bsClassRanking(cls, term) })).filter(c => c.ranking.length);
+  const champion = key => perClass.filter(c => c.section === key).map(c => c.ranking[0]).sort((a, b) => b.avg - a.avg)[0] || null;
+  return { term, perClass, lower: champion('lower'), upper: champion('upper') };
+}
+function bsAvatar(st, size) {
+  const ini = String(st.name || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+  return st.photo
+    ? `<img src="${st.photo}" alt="${esc(st.name)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;border:2px solid var(--gold2);flex-shrink:0">`
+    : `<div style="width:${size}px;height:${size}px;border-radius:50%;background:var(--gold2);color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(size / 2.8)}px;flex-shrink:0">${esc(ini)}</div>`;
+}
+function bsChampionTile(title, icon, r) {
+  if (!r) return `<div style="flex:1;min-width:240px;padding:14px 16px;border-radius:12px;border:1px dashed var(--border);color:var(--muted);font-size:12.5px">${icon} <b>${title}</b><br>No marks yet this term</div>`;
+  return `<div style="flex:1;min-width:240px;display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:12px;background:linear-gradient(120deg,#fff8e1,#fff);border:1px solid var(--gold2)">
+    ${bsAvatar(r.student, 64)}
+    <div style="min-width:0"><div style="font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--gold);font-weight:700">🏆 Best ${title} Student</div>
+      <div style="font-family:'Playfair Display',serif;font-size:18px;font-weight:700;color:var(--navy)">${esc(r.student.name)}</div>
+      <div style="font-size:12px;color:var(--muted)">${esc(r.cls)} · average <b style="color:var(--navy)">${r.avg}%</b></div></div>
+  </div>`;
+}
+function renderBestStudentsDashboard() {
+  const host = document.getElementById('dash-best-students');
+  if (!host) return;
+  const d = bestStudentsData(bsDefaultTerm());
+  if (!d.perClass.length) { host.innerHTML = ''; return; }
+  host.innerHTML = `<div class="card" style="margin-bottom:18px">
+    <div class="card-header"><span class="card-title">🎓 Best Students — ${esc(d.term)}</span>
+      <button class="btn btn-outline btn-sm" onclick="navigate('beststudents')">Open Best Students portal →</button></div>
+    <div style="padding:4px 20px 16px">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+        ${bsChampionTile('Lower Primary', '📗', d.lower)}${bsChampionTile('Upper Primary', '📘', d.upper)}
+      </div>
+      <div style="font-size:12px;font-weight:600;color:var(--navy);margin-bottom:6px">🥇 Top of each class</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px">
+        ${d.perClass.map(c => { const r = c.ranking[0]; return `<div style="display:flex;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--border);border-radius:9px;background:var(--white)">
+          ${bsAvatar(r.student, 32)}<div style="min-width:0;font-size:12px"><div style="color:var(--muted);font-size:10.5px">${esc(c.cls)}</div>
+          <div style="font-weight:600;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.student.name)}</div><div style="font-size:11px">${r.avg}%</div></div></div>`; }).join('')}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ── Best Students portal ──
+window._bsSel = window._bsSel || { term: null, section: 'all', top: 3 };
+function bsSet(k, v) { window._bsSel[k] = k === 'top' ? Number(v) : v; renderBestStudents(); }
+function renderBestStudents() {
+  ensurePage('beststudents', 'bs-inner');
+  const el = document.getElementById('bs-inner'); if (!el) return;
+  const S = window._bsSel; if (!S.term) S.term = bsDefaultTerm();
+  const d = bestStudentsData(S.term);
+  const classes = d.perClass.filter(c => S.section === 'all' || c.section === S.section);
+  const medal = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : ordinal(p);
+  const sectionBlocks = BS_SECTIONS.concat([{ key: 'other', label: 'Other classes', icon: '🏫' }]).map(sec => {
+    const list = classes.filter(c => c.section === sec.key); if (!list.length) return '';
+    return `<div style="margin-bottom:22px">
+      <div style="font-weight:700;color:var(--navy);font-size:15px;margin-bottom:10px">${sec.icon} ${esc(sec.label)}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px">
+        ${list.map(c => `<div class="card" style="margin:0">
+          <div class="card-header" style="padding:10px 14px"><span class="card-title" style="font-size:14px">${esc(c.cls)}</span><span style="font-size:11px;color:var(--muted)">${c.ranking.length} ranked</span></div>
+          <div style="padding:4px 14px 12px">
+            ${c.ranking.filter(r => r.pos <= S.top).map(r => `<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--border)">
+              <span style="font-size:${r.pos <= 3 ? 20 : 13}px;width:28px;text-align:center">${medal(r.pos)}</span>
+              ${bsAvatar(r.student, r.pos === 1 ? 46 : 36)}
+              <div style="flex:1;min-width:0"><div style="font-weight:${r.pos === 1 ? 700 : 600};color:var(--navy)">${esc(r.student.name)}</div>
+                <div style="font-size:11px;color:var(--muted)">${esc(r.student.id)}</div></div>
+              <div style="font-weight:700;color:var(--navy)">${r.avg}%</div>
+            </div>`).join('')}
+          </div></div>`).join('')}
+      </div></div>`;
+  }).join('');
+  el.innerHTML = `
+    <div class="section-header">
+      <div><div class="section-title">🏅 Best Students</div><div class="section-sub">Top students in every class — ranked by the same overall average as the report card</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select onchange="bsSet('term',this.value)">${TERMS.map(t => `<option ${t === S.term ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+        <select onchange="bsSet('section',this.value)"><option value="all">All sections</option>${BS_SECTIONS.map(s => `<option value="${s.key}" ${S.section === s.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+        <select onchange="bsSet('top',this.value)">${[1, 3, 5, 10].map(n => `<option value="${n}" ${S.top === n ? 'selected' : ''}>Top ${n}</option>`).join('')}</select>
+        <button class="btn btn-outline btn-sm" onclick="printPage()">🖨 Print</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:22px">
+      ${bsChampionTile('Lower Primary', '📗', d.lower)}${bsChampionTile('Upper Primary', '📘', d.upper)}
+    </div>
+    ${sectionBlocks || `<div class="empty-state" style="padding:40px"><div class="icon">📭</div>No marks entered for ${esc(S.term)} yet</div>`}
+    <div style="font-size:11px;color:var(--muted)">Ranked by the overall average of each student's subject totals for ${esc(S.term)} (as on the report card). Equal averages share a position.</div>`;
+}
+
 function renderDashboard() {
   try { injectHomeShortcuts('dash-home-shortcuts'); } catch (e) {}
   try { initMobileVersion(); } catch (e) {}
@@ -17659,7 +17994,9 @@ function renderDashboard() {
   } catch (e) {}
   // Role-based section visibility + quick actions
   try { applyDashboardRoleView(); } catch (e) {}
+  try { renderPaySecurityNotice(); } catch (e) {}
   try { renderBestTeacherBanner(); } catch (e) {}
+  try { renderBestStudentsDashboard(); } catch (e) { console.warn('best students', e); }
   renderSchoolConcerns();
   renderModuleOverview();
   // Integrity strip under KPIs / above concerns
@@ -20891,10 +21228,7 @@ function saveExpense() {
     if (wasPosted) {
       removeJournalEntriesFor('expense', rec.id);
       const expAcct = findAccountByCategory(cat, 'Expense');
-      postJournalEntry(date, 'Expense: ' + desc + (chequeNo ? ' (Chq ' + chequeNo + ')' : ''), [
-        { account: expAcct ? expAcct.code : '5300', debit: amount, credit: 0 },
-        { account: cashAccountForMode(mode), debit: 0, credit: amount }
-      ], 'expense', rec.id);
+      postJournalEntry(date, 'Expense: ' + desc + (chequeNo ? ' (Chq ' + chequeNo + ')' : ''), expenseJournalLines(rec, expAcct ? expAcct.code : '5300'), 'expense', rec.id);
     }
     _editingExpenseId = null;
     saveDb();
@@ -20937,10 +21271,7 @@ function approveExpenseEntry(id) {
   r.approvedBy = currentUser.username;
   r.approvedAt = today();
   const expAcct = findAccountByCategory(r.cat, 'Expense');
-  postJournalEntry(r.date, 'Expense: ' + r.desc + (r.chequeNo ? ' (Chq ' + r.chequeNo + ')' : ''), [
-    { account: expAcct ? expAcct.code : '5300', debit: r.amount, credit: 0 },
-    { account: cashAccountForMode(r.mode), debit: 0, credit: r.amount }
-  ], 'expense', r.id);
+  postJournalEntry(r.date, 'Expense: ' + r.desc + (r.chequeNo ? ' (Chq ' + r.chequeNo + ')' : ''), expenseJournalLines(r, expAcct ? expAcct.code : '5300'), 'expense', r.id);
   saveDb();
   try { assertInvariantsAfterWrite('approveExpenseEntry'); } catch(e) {}
   renderExpenses();
@@ -21477,6 +21808,13 @@ function updateExpenseMode(id, newMode) {
   const rec = db.expenses.find(r => r.id === id);
   if (!rec) return;
   rec.mode = newMode;
+  // move the payment to the right Cash / Bank / MoMo account in the ledger too
+  if (isPostedFin(rec) && (db.journalEntries || []).some(j => j && j.source === 'expense' && String(j.sourceId) === String(id))) {
+    const _oldJe = db.journalEntries.find(j => j && j.source === 'expense' && String(j.sourceId) === String(id));
+    const _acct = findAccountByCategory(rec.cat, 'Expense');
+    removeJournalEntriesFor('expense', id);
+    postJournalEntry(rec.date, _oldJe.narration, expenseJournalLines(rec, _acct ? _acct.code : '5300'), 'expense', id);
+  }
   saveDb();
   // Re-style the select to match new mode colour without full re-render
   const selects = document.querySelectorAll('#expenses-body select');
@@ -21506,10 +21844,8 @@ function updateExpenseDate(id, newDate) {
     // stay in sync with the Expense Tracker.
     const expAcct = findAccountByCategory(rec.cat, 'Expense');
     removeJournalEntriesFor('expense', id);
-    postJournalEntry(newDate, 'Expense: ' + rec.desc, [
-      { account: expAcct ? expAcct.code : '5300', debit: rec.amount, credit: 0 },
-      { account: cashAccountForMode(rec.mode || 'Cash'), debit: 0, credit: rec.amount }
-    ], 'expense', id);
+    const _oldJe = (db.journalEntries || []).find(j => j && j.source === 'expense' && String(j.sourceId) === String(id));
+    postJournalEntry(newDate, _oldJe ? _oldJe.narration : 'Expense: ' + rec.desc, expenseJournalLines(rec, expAcct ? expAcct.code : '5300'), 'expense', id);
   }
   saveDb();
   renderExpenses();
@@ -25454,26 +25790,180 @@ function feedingCumulativeForStudent(cls, sid, joinDate, untilDate) {
 
 let _prActiveTab = 'employees';
 
-// ── Ghana PAYE tax bands (annual, GHS) ──
-function computeMonthlyPAYE(monthlyGross) {
-  // Annualise → apply bands → de-annualise
-  const annual = monthlyGross * 12;
-  const bands = [
-    { limit: 4380,   rate: 0.00 },
-    { limit: 1320,   rate: 0.05 },
-    { limit: 1560,   rate: 0.10 },
-    { limit: 36000,  rate: 0.175 },
-    { limit: 196740, rate: 0.25 },
-    { limit: Infinity, rate: 0.35 }
-  ];
-  let remaining = annual, tax = 0;
-  for (const b of bands) {
+// ── Ghana PAYE — GRA monthly bands for resident individuals ──
+// Each schedule applies from its date (the payroll month decides which one is used).
+// Source: GRA, gra.gov.gh/domestic-tax/tax-types/paye (Income Tax (Amendment) Act 2026, Act 1178).
+const PAYE_SCHEDULES = [
+  { from: '2026-09-01', label: 'GRA 2026 (from 1 Sep 2026)',
+    bands: [[588, 0], [80, 0.05], [100, 0.10], [2900, 0.175], [16000, 0.25], [30332, 0.30], [Infinity, 0.35]] },
+  { from: '2024-01-01', label: 'GRA 2024 (1 Jan 2024 – 31 Aug 2026)',
+    bands: [[490, 0], [110, 0.05], [130, 0.10], [3166.67, 0.175], [16000, 0.25], [30520, 0.30], [Infinity, 0.35]] },
+  { from: '0000-01-01', label: 'GRA 2023 (Apr 2023 – Dec 2023)',
+    bands: [[402, 0], [110, 0.05], [130, 0.10], [3000, 0.175], [16395, 0.25], [29963, 0.30], [Infinity, 0.35]] }
+];
+const MONTH_NAMES_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+/** 'YYYY-MM-01' for a payroll period ("September", 2026), or today's month when not given. */
+function payePeriodDate(month, year) {
+  const mi = typeof month === 'number' ? month : MONTH_NAMES_FULL.indexOf(String(month || ''));
+  if (mi >= 0 && year) return year + '-' + String(mi + 1).padStart(2, '0') + '-01';
+  return new Date().toISOString().slice(0, 7) + '-01';
+}
+function payeSchedule(periodDate) {
+  const d = periodDate || payePeriodDate();
+  return PAYE_SCHEDULES.find(sch => d >= sch.from) || PAYE_SCHEDULES[PAYE_SCHEDULES.length - 1];
+}
+/** Monthly PAYE on monthly CHARGEABLE income (gross minus the employee's SSNIT), for the given period. */
+function computeMonthlyPAYE(chargeable, periodDate) {
+  let remaining = Math.max(0, Number(chargeable) || 0), tax = 0;
+  for (const [limit, rate] of payeSchedule(periodDate).bands) {
     if (remaining <= 0) break;
-    const slice = Math.min(remaining, b.limit);
-    tax += slice * b.rate;
+    const slice = Math.min(remaining, limit);
+    tax += slice * rate;
     remaining -= slice;
   }
-  return tax / 12; // monthly PAYE
+  return tax;
+}
+const _r2 = v => Math.round((Number(v) || 0) * 100 + Number.EPSILON * 100) / 100;
+// ── Payroll on an accrual basis ──
+// A payroll expense records the full cost (gross pay, or the employer's SSNIT) for the
+// Income Statement, but only part of it leaves the bank on payday: PAYE and SSNIT are
+// OWED until they are paid to GRA / SSNIT. Such an expense carries
+//   accrued: [{ account: '2030', amount }, { account: '2020', amount }, …]
+// and only the rest (amount − accrued) is paid out of Cash / Bank / MoMo.
+function expenseAccruedTotal(e) { return _r2((e && Array.isArray(e.accrued) ? e.accrued : []).reduce((a, x) => a + (Number(x && x.amount) || 0), 0)); }
+/** The part of an expense actually paid out of cash/bank/MoMo. */
+function expenseCashPart(e) { return e && Array.isArray(e.accrued) ? Math.max(0, _r2((Number(e.amount) || 0) - expenseAccruedTotal(e))) : (Number(e && e.amount) || 0); }
+/** Journal lines for an expense: Dr expense; Cr cash/bank for the paid part; Cr the payable accounts for the rest. */
+function expenseJournalLines(e, expCode) {
+  const lines = [{ account: expCode, debit: _r2(e.amount), credit: 0 }];
+  const cash = expenseCashPart(e);
+  if (cash > 0) lines.push({ account: cashAccountForMode(e.mode || 'Cash'), debit: 0, credit: cash });
+  (Array.isArray(e.accrued) ? e.accrued : []).forEach(x => { if (x && Number(x.amount) > 0) lines.push({ account: x.account, debit: 0, credit: _r2(x.amount) }); });
+  // keep it balanced if the expense was cut below what is owed
+  const dr = lines[0].debit, cr = _r2(lines.slice(1).reduce((a, l) => a + l.credit, 0));
+  if (cr > dr + 0.004) lines[0].debit = cr;
+  return lines;
+}
+/**
+ * One payroll line — the ONLY place payroll is worked out (preview, posting and edits all use it).
+ *  SSNIT on basic salary: employee 5.5% (1% Tier 1 + 4.5% Tier 2), employer 13% (12.5% Tier 1 + 0.5% Tier 2)
+ *  Chargeable income = gross − the employee's 5.5% (GRA: SSNIT contributions are deducted before PAYE)
+ */
+function payrollLineFor(e, periodDate, otherDed) {
+  const basic      = _r2(e.salary);
+  const allowances = _r2((Number(e.transport) || 0) + (Number(e.housing) || 0) + (Number(e.otherAllow) || 0));
+  const gross      = _r2(basic + allowances);
+  const noSsnit = !!e.exemptSsnit, noTier2 = !!(e.exemptSsnit || e.exemptTier2);
+  const empSsnit   = noSsnit ? 0 : _r2(basic * 0.01);
+  const empTier2   = noTier2 ? 0 : _r2(basic * 0.045);
+  const emplrSsnit = noSsnit ? 0 : _r2(basic * 0.125);
+  const tier2      = noTier2 ? 0 : _r2(basic * 0.005);
+  const chargeable = _r2(gross - empSsnit - empTier2);
+  const paye       = e.exemptPaye ? 0 : _r2(computeMonthlyPAYE(chargeable, periodDate));
+  const od         = _r2(otherDed);
+  const net        = _r2(gross - empSsnit - empTier2 - paye - od);
+  return { empId: e.id, basic, allowances, gross, empSsnit, empTier2, emplrSsnit, tier2, chargeable, paye, otherDed: od, net,
+    payeSchedule: payeSchedule(periodDate).label,
+    ssnitStatus: noSsnit ? 'Exempt' : 'Posted', tier2Status: noTier2 ? 'Exempt' : 'Posted', payeStatus: e.exemptPaye ? 'Exempt' : 'Withheld' };
+}
+
+// ── PAYE and SSNIT owed, and paying them (accrual-basis payroll) ──
+function statutoryOwed() {
+  return { paye: _r2(getAccountLedgerBalance('2030')), ssnit: _r2(getAccountLedgerBalance('2020')) };
+}
+function canPayStatutory() { return !!(currentUser && (['Admin', 'Bursar'].includes(currentUser.role) || (typeof canEditCurrentPage === 'function' && canEditCurrentPage('payroll')))); }
+function renderStatutoryDues() {
+  const o = statutoryOwed();
+  const pays = (db.statutoryPayments || []).filter(Boolean).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const tile = (label, v, kind, who) => `<div style="flex:1;min-width:200px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:${v > 0.004 ? 'var(--amber-light)' : 'var(--green-light)'}">
+      <div style="font-size:11px;color:var(--muted)">${label}</div>
+      <div style="font-size:20px;font-weight:800;color:${v > 0.004 ? 'var(--amber)' : 'var(--green)'}">GHS ${fmt(Math.max(0, v))}</div>
+      <div style="font-size:10.5px;color:var(--muted)">${v > 0.004 ? 'owed to ' + who + ' — due by the 15th of the next month' : (v < -0.004 ? 'GHS ' + fmt(-v) + ' paid more than owed' : 'nothing owed')}</div>
+      ${canPayStatutory() && v > 0.004 ? `<button class="btn btn-sm btn-gold" style="margin-top:6px" onclick="openStatPayModal('${kind}')">💳 Pay ${who}</button>` : ''}
+    </div>`;
+  const html = `<div class="card" style="margin-bottom:14px"><div class="card-header"><span class="card-title">🏛️ PAYE and SSNIT owed</span>
+      ${canPayStatutory() ? `<button class="btn btn-sm btn-outline" onclick="openStatPayModal()">+ Record a payment</button>` : ''}</div>
+    <div style="padding:12px 16px">
+      <div style="display:flex;gap:12px;flex-wrap:wrap">${tile('PAYE owed (account 2030)', o.paye, 'PAYE', 'GRA')}${tile('SSNIT owed — employee 5.5% + employer 13% (account 2020)', o.ssnit, 'SSNIT', 'SSNIT')}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px">On payday only the net pay leaves the bank. PAYE and SSNIT stay here as amounts owed until you record paying them — don't also enter those payments as expenses.</div>
+      ${pays.length ? `<table style="width:100%;font-size:11.5px;margin-top:10px;border-collapse:collapse"><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:4px">Date</th><th>Paid to</th><th>For</th><th>How</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>
+        ${pays.slice(0, 24).map(p => `<tr style="border-top:1px solid var(--border)"><td style="padding:4px">${esc(p.date)}</td><td>${p.kind === 'PAYE' ? 'GRA (PAYE)' : 'SSNIT'}</td><td>${esc(p.period || '—')}</td>
+          <td>${esc(p.mode)}${p.chequeNo ? ' · Chq ' + esc(p.chequeNo) : ''}</td><td style="text-align:right;font-weight:700">GHS ${fmt(p.amount)}</td>
+          <td style="text-align:right">${currentUser && currentUser.role === 'Admin' ? `<a href="#" style="color:var(--red);font-size:11px" onclick="deleteStatPayment(${p.id});return false">Delete</a>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : ''}
+    </div></div>`;
+  ['pr-dues-statutory', 'pr-dues-paye'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = html; });
+}
+function openStatPayModal(kind) {
+  if (!canPayStatutory()) { toast('⛔ You don\'t have access to payroll', 'error'); return; }
+  const o = statutoryOwed(); kind = kind || (o.paye > 0.004 ? 'PAYE' : 'SSNIT');
+  const now = new Date(), prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const period = MONTH_NAMES_FULL[prev.getMonth()] + ' ' + prev.getFullYear();
+  const banks = typeof getBankAccounts === 'function' ? getBankAccounts() : [];
+  let ov = document.getElementById('stat-pay-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'stat-pay-modal'; document.body.appendChild(ov); }
+  ov.innerHTML = `<div class="modal" style="width:min(460px,96vw)">
+    <div class="modal-header"><span class="modal-title">💳 Pay GRA / SSNIT</span><button class="modal-close" onclick="closeModal('stat-pay-modal')">✕</button></div>
+    <div style="padding:14px 18px;display:grid;gap:10px;font-size:12.5px">
+      <label>Paying<select id="sp-kind" class="form-input" onchange="spKindChange()"><option value="PAYE"${kind === 'PAYE' ? ' selected' : ''}>PAYE to GRA — owed GHS ${fmt(Math.max(0, o.paye))}</option><option value="SSNIT"${kind === 'SSNIT' ? ' selected' : ''}>SSNIT — owed GHS ${fmt(Math.max(0, o.ssnit))}</option></select></label>
+      <label>For the month of<input id="sp-period" class="form-input" value="${esc(period)}"></label>
+      <label>Amount paid (GHS)<input id="sp-amount" type="number" step="0.01" min="0" class="form-input" value="${Math.max(0, kind === 'PAYE' ? o.paye : o.ssnit).toFixed(2)}"></label>
+      <label>Date paid<input id="sp-date" type="date" class="form-input" value="${today()}"></label>
+      <label>Paid by<select id="sp-mode" class="form-input" onchange="document.getElementById('sp-bank-wrap').style.display=this.value==='Bank'?'':'none'"><option>Bank</option><option>MoMo</option><option>Cash</option></select></label>
+      <div id="sp-bank-wrap" style="display:grid;gap:10px">
+        ${banks.length ? `<label>Bank account<select id="sp-bank" class="form-input">${banks.map(b => `<option value="${esc(b.id)}"${b.isDefault ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
+        <label>Cheque / reference no.<input id="sp-cheque" class="form-input" placeholder="optional"></label>
+      </div>
+      <label>Notes<input id="sp-notes" class="form-input" placeholder="optional"></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" onclick="closeModal('stat-pay-modal')">Cancel</button><button class="btn btn-gold" onclick="saveStatPayment()">Save payment</button></div>
+    </div></div>`;
+  ov.classList.add('open');
+}
+function spKindChange() {
+  const o = statutoryOwed(), k = document.getElementById('sp-kind').value;
+  document.getElementById('sp-amount').value = Math.max(0, k === 'PAYE' ? o.paye : o.ssnit).toFixed(2);
+}
+function saveStatPayment() {
+  if (!canPayStatutory()) return;
+  const kind = document.getElementById('sp-kind').value;
+  const amount = _r2(parseFloat(document.getElementById('sp-amount').value));
+  const date = document.getElementById('sp-date').value;
+  const mode = document.getElementById('sp-mode').value;
+  if (!(amount > 0)) { toast('⚠ Enter the amount paid', 'error'); return; }
+  if (!date) { toast('⚠ Enter the date paid', 'error'); return; }
+  const owed = kind === 'PAYE' ? statutoryOwed().paye : statutoryOwed().ssnit;
+  if (amount > owed + 0.004 && !confirm('GHS ' + fmt(amount) + ' is more than the GHS ' + fmt(Math.max(0, owed)) + ' owed. Save it anyway?')) return;
+  if (!db.statutoryPayments) db.statutoryPayments = [];
+  if (!db.nextStatPayId) db.nextStatPayId = 1;
+  const bankSel = document.getElementById('sp-bank');
+  const rec = {
+    id: db.nextStatPayId++, date, kind, amount, mode,
+    period: document.getElementById('sp-period').value.trim(),
+    bankAccountId: mode === 'Bank' && bankSel ? bankSel.value : null,
+    chequeNo: mode === 'Bank' ? (document.getElementById('sp-cheque').value || '').trim() : '',
+    notes: (document.getElementById('sp-notes').value || '').trim(),
+    ref: 'STAT-' + String(db.nextStatPayId - 1).padStart(4, '0'),
+    recordedBy: currentUser ? currentUser.username : '', recordedAt: new Date().toISOString()
+  };
+  db.statutoryPayments.push(rec);
+  postJournalEntry(date, (kind === 'PAYE' ? 'PAYE paid to GRA' : 'SSNIT paid') + (rec.period ? ' — ' + rec.period : '') + (rec.chequeNo ? ' (Chq ' + rec.chequeNo + ')' : ''), [
+    { account: kind === 'PAYE' ? '2030' : '2020', debit: amount, credit: 0 },
+    { account: cashAccountForMode(mode), debit: 0, credit: amount }
+  ], 'statutory', rec.id);
+  saveDb();
+  closeModal('stat-pay-modal');
+  try { renderStatutoryDues(); } catch (e) {}
+  toast('✅ ' + kind + ' payment of GHS ' + fmt(amount) + ' recorded');
+}
+function deleteStatPayment(id) {
+  if (!requireRole('Admin')) return;
+  const rec = (db.statutoryPayments || []).find(x => x && x.id === id);
+  if (!rec || !confirm('Delete the ' + rec.kind + ' payment of GHS ' + fmt(rec.amount) + ' on ' + rec.date + '?')) return;
+  db.statutoryPayments = db.statutoryPayments.filter(x => x !== rec);
+  removeJournalEntriesFor('statutory', id);
+  saveDb();
+  try { renderStatutoryDues(); } catch (e) {}
+  toast('🗑 Payment deleted');
 }
 
 // ── Payroll tab navigation ──
@@ -25620,6 +26110,7 @@ function renderPrWages() {
 
 // ── Statutory contributions tab ──
 function renderPrStatutory() {
+  try { renderStatutoryDues(); } catch (e) { console.warn('dues', e); }
   const runs = db.payrollRuns || [];
 
   // Group by period
@@ -25711,6 +26202,7 @@ function renderPrStatutory() {
 
 // ── PAYE tab ──
 function renderPrPaye() {
+  try { renderStatutoryDues(); } catch (e) { console.warn('dues', e); }
   const runs = db.payrollRuns || [];
   const periodFilter = document.getElementById('pr-paye-period-filter').value;
 
@@ -25734,7 +26226,7 @@ function renderPrPaye() {
   let tGross=0, tTaxable=0, tPaye=0;
   document.getElementById('pr-paye-body').innerHTML = rows.length
     ? rows.map((r, i) => {
-        const taxable = (r.l.gross || 0) - (r.l.empSsnit || 0); // Taxable = Gross - Employee SSNIT
+        const taxable = r.l.chargeable != null ? r.l.chargeable : (r.l.gross || 0) - (r.l.empSsnit || 0) - (r.l.empTier2 || 0); // Chargeable = Gross − employee's 5.5% SSNIT
         const effRate = r.l.gross > 0 ? ((r.l.paye / r.l.gross) * 100).toFixed(1) + '%' : '0.0%';
         tGross += r.l.gross || 0; tTaxable += taxable; tPaye += r.l.paye || 0;
         return `<tr>
@@ -25954,6 +26446,44 @@ async function deleteEmployee(id) {
   toast('🗑 Employee removed' + (cfDeleteEmployee ? '' : ' (saved locally)'));
 }
 
+/** Keep a payroll run's expense records and journal entries in step after a payslip is edited or deleted.
+ *  oldL / newL are the payslip before and after (newL = null when deleted). */
+function adjustPayrollExpense(runId, oldL, newL, why) {
+  oldL = oldL || {}; newL = newL || {};
+  const d = k => _r2((Number(newL[k]) || 0) - (Number(oldL[k]) || 0));
+  const dGross = d('gross'), dPaye = d('paye'), dOther = d('otherDed');
+  const dEmpSs = _r2(d('empSsnit') + d('empTier2')), dEmplr = _r2(d('emplrSsnit') + d('tier2'));
+  const ref = 'PR-' + String(runId).padStart(3, '0');
+  const acct = (findAccountByCategory('Payroll Expenses', 'Expense') || {}).code || '5100';
+  const bump = (ex, account, kind, delta) => {
+    if (!Array.isArray(ex.accrued) || Math.abs(delta) < 0.005) return; // cash-basis (older) runs: nothing owed to adjust
+    let row = ex.accrued.find(x => x.account === account);
+    if (!row) { row = { account, kind, amount: 0 }; ex.accrued.push(row); }
+    row.amount = Math.max(0, _r2(row.amount + delta));
+    ex.accrued = ex.accrued.filter(x => x.amount > 0);
+  };
+  let changed = false;
+  [[ref, dGross, ex => { bump(ex, '2030', 'PAYE', dPaye); bump(ex, '2020', 'SSNIT', dEmpSs); bump(ex, '2060', 'Other', dOther); }, Math.abs(dPaye) + Math.abs(dEmpSs) + Math.abs(dOther)],
+   [ref + 'S', dEmplr, ex => bump(ex, '2020', 'SSNIT', dEmplr), 0]].forEach(([rf, dAmt, fixAccrued, other]) => {
+    if (Math.abs(dAmt) < 0.005 && other < 0.005) return;
+    const ex = (db.expenses || []).find(x => x && x.ref === rf && x.cat === 'Payroll Expenses');
+    if (!ex) return;
+    const je = (db.journalEntries || []).find(j => j && j.source === 'expense' && String(j.sourceId) === String(ex.id));
+    const narration = je ? je.narration : ex.desc;
+    ex.amount = _r2((ex.amount || 0) + dAmt);
+    fixAccrued(ex);
+    if (Math.abs(dAmt) >= 0.005) ex.notes = (ex.notes || '') + ' · ' + (dAmt > 0 ? '+' : '') + fmt(dAmt) + ' (' + why + ')';
+    removeJournalEntriesFor('expense', ex.id);
+    if (ex.amount > 0.004) {
+      postJournalEntry(ex.date, narration, expenseJournalLines(ex, acct), 'expense', ex.id);
+    } else {
+      db.expenses = db.expenses.filter(x => x !== ex); // nothing left of this payroll expense
+    }
+    changed = true;
+  });
+  if (changed) saveDb();
+}
+
 // ── Delete a posted payroll entry (Admin only) ──
 async function deletePayrollRunLine(runId, empId) {
   if (!requireRole('Admin')) return;
@@ -25969,6 +26499,7 @@ async function deletePayrollRunLine(runId, empId) {
   if (!cfDeletePayrollRunLine) { toast('⚠ Not connected to the server — try again once online', 'error'); return; }
   try {
     const result = await cfDeletePayrollRunLine({ yearKey: ACTIVE_YEAR, runId, empId });
+    if (line) adjustPayrollExpense(runId, line, null, empName + ' removed');
     // payrollSmsLog isn't Cloud-Function-locked, so still cleaned up locally +
     // saved via the normal saveDb() path — only needed if the whole run got removed.
     if (result.data && result.data.runDeleted && db.payrollSmsLog) {
@@ -26006,12 +26537,10 @@ function previewEditLine() {
   const basic    = parseFloat(document.getElementById('pr-el-basic').value)     || 0;
   const allow    = parseFloat(document.getElementById('pr-el-allow').value)     || 0;
   const otherDed = parseFloat(document.getElementById('pr-el-other-ded').value) || 0;
-  const gross    = basic + allow;
-  const empSsnit  = parseFloat((basic * 0.01).toFixed(2));
-  const empTier2  = parseFloat((basic * 0.045).toFixed(2));
-  const taxable   = gross - empSsnit;
-  const paye      = parseFloat(computeMonthlyPAYE(taxable).toFixed(2));
-  const net       = parseFloat((gross - empSsnit - empTier2 - paye - otherDed).toFixed(2));
+  const _run = (db.payrollRuns || []).find(r => r.id === _editRunId) || {};
+  const _emp = (db.employees || []).find(x => x.id === _editEmpId) || {};
+  const L = payrollLineFor({ ..._emp, salary: basic, transport: allow, housing: 0, otherAllow: 0 }, payePeriodDate(_run.month, _run.year), otherDed);
+  const gross = L.gross, empSsnit = L.empSsnit + L.empTier2, paye = L.paye, net = L.net;
   document.getElementById('pr-el-p-gross').textContent = 'GHS ' + fmt(gross);
   document.getElementById('pr-el-p-ssnit').textContent = 'GHS ' + fmt(empSsnit);
   document.getElementById('pr-el-p-paye').textContent  = 'GHS ' + fmt(paye);
@@ -26031,14 +26560,9 @@ async function saveEditRunLine() {
   const basic    = parseFloat(document.getElementById('pr-el-basic').value)     || 0;
   const allow    = parseFloat(document.getElementById('pr-el-allow').value)     || 0;
   const otherDed = parseFloat(document.getElementById('pr-el-other-ded').value) || 0;
-  const gross    = basic + allow;
-  const empSsnit   = parseFloat((basic * 0.01).toFixed(2));
-  const empTier2   = parseFloat((basic * 0.045).toFixed(2));
-  const emplrSsnit = parseFloat((basic * 0.125).toFixed(2));
-  const tier2      = parseFloat((basic * 0.005).toFixed(2));
-  const taxable    = gross - empSsnit;
-  const paye       = parseFloat(computeMonthlyPAYE(taxable).toFixed(2));
-  const net        = parseFloat((gross - empSsnit - empTier2 - paye - otherDed).toFixed(2));
+  const _emp = (db.employees || []).find(x => x.id === _editEmpId) || {};
+  const L = payrollLineFor({ ..._emp, salary: basic, transport: allow, housing: 0, otherAllow: 0 }, payePeriodDate(run.month, run.year), otherDed);
+  const { gross, empSsnit, empTier2, emplrSsnit, tier2, paye, net } = L;
 
   // Preserve original values in audit trail
   const orig = run.lines[lineIdx];
@@ -26057,6 +26581,7 @@ async function saveEditRunLine() {
     await cfEditPayrollRunLine({ yearKey: ACTIVE_YEAR, runId: _editRunId, empId: _editEmpId, updatedLine });
     closeModal('pr-editline-modal');
     const emp = (db.employees || []).find(e => e.id === _editEmpId);
+    adjustPayrollExpense(_editRunId, orig, updatedLine, (emp ? emp.name : 'payslip') + ' edited');
     toast('✅ Payroll entry updated — ' + (emp ? emp.name : 'Employee') + ' · GHS ' + fmt(net) + ' net');
   } catch (err) {
     toast('⚠ ' + (err.message || 'Could not update payroll entry'), 'error');
@@ -26090,7 +26615,7 @@ function updatePayrollRunScopeHint() {
   const hint = document.getElementById('pr-run-scope-hint');
   if (!sel || !hint) return;
   if (!sel.value) {
-    hint.innerHTML = '⚠ This will compute gross pay, SSNIT (1% employee / 12.5% employer), Tier 2 (4.5% employee / 0.5% employer), and PAYE for all <strong>Active</strong> employees for the selected period.';
+    hint.innerHTML = '⚠ This will compute gross pay, SSNIT (1% employee / 12.5% employer), Tier 2 (4.5% employee / 0.5% employer), and PAYE (GRA bands for the month chosen, on gross minus the employee\'s 5.5%) for all <strong>Active</strong> employees for the selected period.';
   } else {
     const emp = (db.employees || []).find(e => e.id === sel.value);
     hint.innerHTML = '⚠ This will compute gross pay, SSNIT, Tier 2, and PAYE for <strong>' + esc(emp ? emp.name : 'the selected employee') + '</strong> only, for the selected period.' +
@@ -26131,15 +26656,8 @@ function previewPayroll() {
 
   let tGross=0,tEmpS=0,tEmplrS=0,tT2=0,tPaye=0,tNet=0;
   emps.forEach(e => {
-    const allowances = (e.transport||0) + (e.housing||0) + (e.otherAllow||0);
-    const gross      = e.salary + allowances;
-    const empSsnit   = e.exemptSsnit ? 0 : e.salary * 0.01;
-    const empTier2   = (e.exemptSsnit || e.exemptTier2) ? 0 : e.salary * 0.045;
-    const emplrSsnit = e.exemptSsnit ? 0 : e.salary * 0.125;
-    const tier2      = (e.exemptSsnit || e.exemptTier2) ? 0 : e.salary * 0.005;
-    const taxable    = gross - empSsnit;
-    const paye       = e.exemptPaye  ? 0 : computeMonthlyPAYE(taxable);
-    const net        = gross - empSsnit - empTier2 - paye;
+    const _pm = document.getElementById('pr-run-month'), _py = document.getElementById('pr-run-year');
+    const { gross, empSsnit, empTier2, emplrSsnit, tier2, paye, net } = payrollLineFor(e, payePeriodDate(_pm && _pm.value, _py && parseInt(_py.value)));
 
     tGross+=gross; tEmpS+=empSsnit; tEmplrS+=emplrSsnit; tT2+=tier2; tPaye+=paye; tNet+=net;
     html += `<tr style="border-bottom:1px solid var(--border)">
@@ -26198,18 +26716,7 @@ async function confirmRunPayroll() {
   const emps = getPayrollRunScopeEmployees();
   if (!emps.length) { toast('⚠ No employees found to run payroll for', 'error'); return; }
 
-  const lines = emps.map(e => {
-    const allowances = (e.transport||0) + (e.housing||0) + (e.otherAllow||0);
-    const gross      = e.salary + allowances;
-    const empSsnit   = e.exemptSsnit ? 0 : parseFloat((e.salary * 0.01).toFixed(2));
-    const empTier2   = (e.exemptSsnit || e.exemptTier2) ? 0 : parseFloat((e.salary * 0.045).toFixed(2));
-    const emplrSsnit = e.exemptSsnit ? 0 : parseFloat((e.salary * 0.125).toFixed(2));
-    const tier2      = (e.exemptSsnit || e.exemptTier2) ? 0 : parseFloat((e.salary * 0.005).toFixed(2));
-    const taxable    = gross - empSsnit;
-    const paye       = e.exemptPaye  ? 0 : parseFloat(computeMonthlyPAYE(taxable).toFixed(2));
-    const net        = parseFloat((gross - empSsnit - empTier2 - paye).toFixed(2));
-    return { empId: e.id, basic: e.salary, allowances, gross, empSsnit, empTier2, emplrSsnit, tier2, paye, otherDed: 0, net, ssnitStatus: e.exemptSsnit ? 'Exempt' : 'Posted', tier2Status: (e.exemptSsnit||e.exemptTier2) ? 'Exempt' : 'Posted', payeStatus: e.exemptPaye ? 'Exempt' : 'Withheld' };
-  });
+  const lines = emps.map(e => payrollLineFor(e, payePeriodDate(month, year)));
 
   // payrollRuns is a Cloud-Function-only write now (see database.rules.json).
   // Posting the run itself happens server-side, which also re-checks for a
@@ -26258,35 +26765,47 @@ async function confirmRunPayroll() {
   // Cloud-Function-locked) — see the atomicity trade-off noted in
   // functions-payroll-additions.js. Uses posted.id from the server response
   // now instead of a locally-incremented db.nextPrId.
-  const totalGross    = lines.reduce((a,l) => a+l.gross, 0);
-  const totalEmplrCost = lines.reduce((a,l) => a+(l.emplrSsnit||0)+(l.tier2||0), 0);
+  const totalGross    = _r2(lines.reduce((a,l) => a+l.gross, 0));
+  const totalEmplrCost = _r2(lines.reduce((a,l) => a+(l.emplrSsnit||0)+(l.tier2||0), 0));
   const scopeTag = emps.length === 1 ? ' — ' + emps[0].name : '';
   const payrollExpAcct = (findAccountByCategory('Payroll Expenses','Expense')||{}).code || '5100';
+  // Accrual basis: only NET pay leaves the bank on payday. PAYE (2030) and the employee's
+  // 5.5% SSNIT (2020) are owed until they're paid to GRA / SSNIT (Payroll → "Pay GRA / SSNIT").
+  const totalPaye  = _r2(lines.reduce((a,l) => a + (l.paye || 0), 0));
+  const totalEmpSs = _r2(lines.reduce((a,l) => a + (l.empSsnit || 0) + (l.empTier2 || 0), 0));
+  const totalOther = _r2(lines.reduce((a,l) => a + (l.otherDed || 0), 0));
+  const runRef = 'PR-' + String(posted.id).padStart(3,'0');
   const grossExpId = db.nextExpId++;
-  db.expenses.push({
+  const grossExp = {
     id: grossExpId, date,
     desc: 'Payroll — ' + month + ' ' + year + scopeTag + ' (Wages & Salaries)',
-    ref: 'PR-' + String(posted.id).padStart(3,'0'), term,
+    ref: runRef, term, runId: posted.id,
     cat: 'Payroll Expenses', mode: payMode, bankAccountId: payBankId, chequeNo: payCheque,
-    amount: totalGross, notes: 'Auto-posted from Payroll run' + (payCheque ? ' · Cheque ' + payCheque : '')
-  });
-  postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Wages & Salaries' + (payCheque ? ' (Chq ' + payCheque + ')' : ''), [
-    { account: payrollExpAcct, debit: totalGross, credit: 0 },
-    { account: cashAccountForMode(payMode), debit: 0, credit: totalGross }
-  ], 'expense', grossExpId);
+    amount: totalGross,
+    accrued: [
+      { account: '2030', kind: 'PAYE',  amount: totalPaye },
+      { account: '2020', kind: 'SSNIT', amount: totalEmpSs },
+      { account: '2060', kind: 'Other', amount: totalOther }
+    ].filter(x => x.amount > 0),
+    notes: 'Auto-posted from Payroll run — net pay GHS ' + fmt(_r2(totalGross - totalPaye - totalEmpSs - totalOther)) + ' paid' + (payCheque ? ' · Cheque ' + payCheque : '') + '; PAYE and SSNIT owed until paid'
+  };
+  db.expenses.push(grossExp);
+  postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Wages & Salaries' + (payCheque ? ' (Chq ' + payCheque + ')' : ''),
+    expenseJournalLines(grossExp, payrollExpAcct), 'expense', grossExpId);
   if (totalEmplrCost > 0) {
     const emplrExpId = db.nextExpId++;
-    db.expenses.push({
+    const emplrExp = {
       id: emplrExpId, date,
       desc: 'Payroll — ' + month + ' ' + year + scopeTag + ' (Employer SSNIT + Tier 2)',
-      ref: 'PR-' + String(posted.id).padStart(3,'0') + 'S', term,
-      cat: 'Payroll Expenses', mode: payMode, bankAccountId: payBankId, chequeNo: payCheque,
-      amount: totalEmplrCost, notes: 'Employer statutory contributions — auto-posted' + (payCheque ? ' · Cheque ' + payCheque : '')
-    });
-    postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Employer SSNIT/Tier 2' + (payCheque ? ' (Chq ' + payCheque + ')' : ''), [
-      { account: payrollExpAcct, debit: totalEmplrCost, credit: 0 },
-      { account: cashAccountForMode(payMode), debit: 0, credit: totalEmplrCost }
-    ], 'expense', emplrExpId);
+      ref: runRef + 'S', term, runId: posted.id,
+      cat: 'Payroll Expenses', mode: payMode, bankAccountId: payBankId, chequeNo: '',
+      amount: totalEmplrCost,
+      accrued: [{ account: '2020', kind: 'SSNIT', amount: totalEmplrCost }],
+      notes: 'Employer statutory contributions — owed to SSNIT until paid'
+    };
+    db.expenses.push(emplrExp);
+    postJournalEntry(date, 'Payroll ' + month + ' ' + year + scopeTag + ' — Employer SSNIT/Tier 2 (owed)',
+      expenseJournalLines(emplrExp, payrollExpAcct), 'expense', emplrExpId);
   }
 
   saveDb();
@@ -26341,7 +26860,7 @@ async function sendPayrollSmsAlerts(run, lines, emps) {
       `Dear ${emp.name},\n` +
       `Period: ${run.month} ${run.year}${run.term ? ' (' + run.term + ')' : ''}\n` +
       `Gross: GHS ${fmt(line.gross)} | Net Pay: GHS ${fmt(line.net)}\n` +
-      (line.empSsnit > 0 ? `SSNIT: GHS ${fmt(line.empSsnit)}  ` : '') +
+      ((line.empSsnit || 0) + (line.empTier2 || 0) > 0 ? `SSNIT: GHS ${fmt((line.empSsnit || 0) + (line.empTier2 || 0))}  ` : '') +
       (line.paye     > 0 ? `PAYE: GHS ${fmt(line.paye)}` : '') +
       `\nThank you.`;
 
@@ -26405,7 +26924,7 @@ function viewPayslip(runId, empId) {
   const line = run && run.lines.find(l => l.empId === empId);
   const emp  = (db.employees || []).find(e => e.id === empId);
   if (!run || !line || !emp) { toast('Payslip not found', 'error'); return; }
-  const taxable = (line.gross||0) - (line.empSsnit||0);
+  const taxable = line.chargeable != null ? line.chargeable : (line.gross||0) - (line.empSsnit||0) - (line.empTier2||0);
   const w = window.open('','_blank','width=500,height=700');
   w.document.write(`<!DOCTYPE html><html><head><title>Payslip</title>
   <style>*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
@@ -26442,7 +26961,8 @@ function viewPayslip(runId, empId) {
   <tr><td>SSNIT Contribution (Employee 1%)</td><td>(GHS ${fmt(line.empSsnit)})</td></tr>
   <tr><td>Tier 2 Pension (Employee 4.5%)</td><td>(GHS ${fmt(line.empTier2)})</td></tr>
   <tr><td>PAYE Tax</td><td>(GHS ${fmt(line.paye)})</td></tr>
-  <tr class="total"><td>TOTAL DEDUCTIONS</td><td>(GHS ${fmt((line.empSsnit||0)+(line.empTier2||0)+(line.paye||0))})</td></tr></table>
+  ${(line.otherDed||0) > 0 ? `<tr><td>Other Deductions</td><td>(GHS ${fmt(line.otherDed)})</td></tr>` : ''}
+  <tr class="total"><td>TOTAL DEDUCTIONS</td><td>(GHS ${fmt((line.empSsnit||0)+(line.empTier2||0)+(line.paye||0)+(line.otherDed||0))})</td></tr></table>
   <table><tr class="net"><td>NET PAY</td><td>GHS ${fmt(line.net)}</td></tr></table>
   <table><tr style="background:var(--cream)"><td colspan="2"><b>EMPLOYER CONTRIBUTIONS (for info)</b></td></tr>
   <tr><td>SSNIT Employer (12.5%)</td><td>GHS ${fmt(line.emplrSsnit)}</td></tr>
@@ -26465,7 +26985,7 @@ function resetAllData() {
   setSyncStatus('syncing');
   toast('⏳ Resetting data on Firebase…');
   if (fbDb) {
-    fbDb.ref(FB_PATH).set(db)
+    fbWriteYear(FB_PATH, db)
       .then(() => {
         setSyncStatus('saved');
         toast('✅ Data reset — all users now have demo data');
@@ -28773,7 +29293,7 @@ function applyVersionPayload(payload, modulesOrNull) {
     try { saveDb(true); } catch (e) {}
   }
   if (typeof fbDb !== 'undefined' && fbDb) {
-    fbDb.ref(FB_PATH).set(db).then(finish).catch(err => {
+    fbWriteYear(FB_PATH, db).then(finish).catch(err => {
       setSyncStatus('offline');
       toast('⚠ Restored locally but cloud sync failed: ' + (err && err.message ? err.message : ''), 'error');
       finish();
@@ -29129,7 +29649,7 @@ function confirmRestore() {
   setSyncStatus('syncing');
   toast('⏳ Uploading restored data to Firebase…');
   if (fbDb) {
-    fbDb.ref(FB_PATH).set(db)
+    fbWriteYear(FB_PATH, db)
       .then(() => {
         setSyncStatus('saved');
         toast('✅ Restore complete — all users now have the updated data');
@@ -29684,6 +30204,8 @@ const cfDeleteEmployee       = fbFunctions ? fbFunctions.httpsCallable('deleteEm
 const cfRunPayroll           = fbFunctions ? fbFunctions.httpsCallable('runPayroll')           : null;
 const cfDeletePayrollRunLine = fbFunctions ? fbFunctions.httpsCallable('deletePayrollRunLine') : null;
 const cfEditPayrollRunLine   = fbFunctions ? fbFunctions.httpsCallable('editPayrollRunLine')   : null;
+const cfSecurePayrollData    = fbFunctions ? fbFunctions.httpsCallable('securePayrollData')    : null;
+const cfStartYearPayroll     = fbFunctions ? fbFunctions.httpsCallable('startYearPayroll')     : null;
 
 // ── Current session ──
 let currentUser = null;
@@ -29708,6 +30230,7 @@ function saveSession(user) {
 function clearSession() {
   try { localStorage.removeItem(SESSION_KEY_AUTH); } catch(e) {}
   currentUser = null;
+  try { ensurePrivateListener(); } catch (e) {} // detaches and strips pay details
 }
 
 // ── Role guard ──
@@ -29727,7 +30250,7 @@ const TEACHER_DEFAULT_PAGES = [
   'teacherdashboard',
   'grades','skillsassessment','promotion','academiccalendar','reportcard','classanalytics','studentperformance',
   'attendance','attendancereport','staffattendance','staffleave','dutyroster','timetable','subjects','myappraisal','myworkspace','votebestteacher','staffdirectory',
-  'schoolstructure','staffdatabase','training','parentdatabase','actionportal'
+  'schoolstructure','staffdatabase','training','parentdatabase','actionportal','beststudents'
 ];
 // Pages kept off the configurable matrix (always use defaultPagePermission only).
 // Empty: Performance Appraisal is now configurable under Access Control.
@@ -37858,10 +38381,11 @@ function attendanceOverdueItems() {
   if (r.studentAlert) {
     const classes = [...new Set(enrolledAdmissions().map(s => s.cls).filter(Boolean))];
     const allKeys = Object.keys(db.attendance || {});
+    const schoolFirstReg = allKeys.map(k => k.split('|')[1]).filter(Boolean).sort()[0] || '';
     classes.forEach(cls => {
       const prefix = cls.replace(/\s/g, '_') + '|';
       // start from the class's first register ever taken (days before the school used the register aren't flagged)
-      const firstTaken = allKeys.filter(k => k.startsWith(prefix)).map(k => k.split('|')[1]).sort()[0] || '';
+      const firstTaken = allKeys.filter(k => k.startsWith(prefix)).map(k => k.split('|')[1]).sort()[0] || schoolFirstReg;
       days.forEach(d => {
         if (firstTaken && d.date < firstTaken) return;
         const rec = (db.attendance || {})[prefix + d.date];
@@ -37872,9 +38396,11 @@ function attendanceOverdueItems() {
   }
   if (r.staffAlert) {
     const sa = db.staffAttendance || {}, saDates = Object.keys(sa).sort();
-    (db.employees || []).filter(e => e && e.status === 'Active').forEach(e => {
+    const schoolFirstIn = saDates.find(dt => sa[dt] && Object.values(sa[dt]).some(v => v && v.in)) || '';
+    const loginNames = new Set((db.users || []).filter(u => u && u.username && u.active !== false).map(u => String(u.username).toLowerCase()));
+    (db.employees || []).filter(e => e && e.status === 'Active' && e.username && loginNames.has(String(e.username).toLowerCase())).forEach(e => {
       const joined = e.hrDateJoined || e.hireDate || e.dateJoined || '';
-      const firstIn = saDates.find(dt => sa[dt] && sa[dt][e.id]) || '';
+      const firstIn = saDates.find(dt => sa[dt] && sa[dt][e.id]) || schoolFirstIn;
       days.forEach(d => {
         if (joined && d.date < joined) return;
         if (firstIn && d.date < firstIn) return;
@@ -37924,14 +38450,17 @@ function renderAttendanceAlertStrip() {
   const ownStu = own.filter(x => x.kind === 'student'), ownStf = own.filter(x => x.kind === 'staff');
   const others = n.filter(x => !x.responsible.includes(me));
   const parts = [];
-  if (ownStu.length) parts.push(`<b>Take the register</b> for ${[...new Set(ownStu.map(x => x.name))].map(esc).join(', ')} — ${ownStu.map(x => dl(x.date)).slice(0, 4).join(', ')}${ownStu.length > 4 ? ' +' + (ownStu.length - 4) + ' more' : ''}
-    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="navigate('attendance')">Open register</button>`);
-  if (ownStf.length) parts.push(`<b>Clock-in missing</b> — ${ownStf.map(x => dl(x.date)).slice(0, 4).join(', ')}${ownStf.length > 4 ? ' +' + (ownStf.length - 4) + ' more' : ''}
-    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="navigate('staffattendance')">Open clock-in</button>`);
+  if (ownStu.length) parts.push(`<b>Take the register</b> for ${[...new Set(ownStu.map(x => x.cls))].map(c => `<a style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600" onclick="attAlertGo('student','${jsq(c)}','${ownStu.filter(x => x.cls === c).map(x => x.date).sort()[0]}')">${esc(c)}</a>`).join(', ')} — ${ownStu.map(x => `<a style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:400" onclick="attAlertGo('student','${jsq(x.cls)}','${x.date}')">${dl(x.date)}</a>`).slice(0, 4).join(', ')}${ownStu.length > 4 ? ' +' + (ownStu.length - 4) + ' more' : ''}
+    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="attAlertGo('student','${jsq(ownStu[0].cls)}','${ownStu.map(x => x.date).sort()[0]}')">Open register</button>`);
+  if (ownStf.length) parts.push(`<b>Clock-in missing</b> — ${ownStf.map(x => `<a style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:400" onclick="attAlertGo('staff','${jsq(x.empId)}','${x.date}')">${dl(x.date)}</a>`).slice(0, 4).join(', ')}${ownStf.length > 4 ? ' +' + (ownStf.length - 4) + ' more' : ''}
+    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="attAlertGo('staff','${jsq(ownStf[0].empId)}','${ownStf.map(x => x.date).sort()[0]}')">Open clock-in</button>`);
   if (others.length) {
     const stu = others.filter(x => x.kind === 'student'), stf = others.filter(x => x.kind === 'staff');
-    parts.push(`${stu.length ? `<b>${stu.length}</b> class register${stu.length > 1 ? 's' : ''} not taken (${[...new Set(stu.map(x => x.name))].slice(0, 5).map(esc).join(', ')}${new Set(stu.map(x => x.name)).size > 5 ? '…' : ''})` : ''}${stu.length && stf.length ? ' · ' : ''}${stf.length ? `<b>${stf.length}</b> staff clock-in${stf.length > 1 ? 's' : ''} missing (${[...new Set(stf.map(x => x.name))].slice(0, 5).map(esc).join(', ')}${new Set(stf.map(x => x.name)).size > 5 ? '…' : ''})` : ''}
-      <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="toggleNotifPanel()">See all</button>`);
+    const stuCls = [...new Set(stu.map(x => x.cls))], stfIds = [...new Set(stf.map(x => x.empId))];
+    const clsLink = c => { const d = stu.filter(x => x.cls === c).map(x => x.date).sort()[0]; return `<a ${'style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600"'} title="Open the ${esc(c)} register" onclick="attAlertGo('student','${jsq(c)}','${d}')">${esc(c)}</a>`; };
+    const empLink = id => { const its = stf.filter(x => x.empId === id); return `<a ${'style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600"'} title="Open staff clock-in for ${esc(its[0].name)}" onclick="attAlertGo('staff','${jsq(id)}','${its.map(x => x.date).sort()[0]}')">${esc(its[0].name)}</a>`; };
+    parts.push(`${stu.length ? `<a ${'style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600"'} onclick="openAttAlertList('student')"><b>${stu.length}</b> class register${stu.length > 1 ? 's' : ''} not taken</a> (${stuCls.slice(0, 5).map(clsLink).join(', ')}${stuCls.length > 5 ? ', <a style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600" onclick="openAttAlertList(\'student\')">+' + (stuCls.length - 5) + ' more</a>' : ''})` : ''}${stu.length && stf.length ? ' · ' : ''}${stf.length ? `<a ${'style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600"'} onclick="openAttAlertList('staff')"><b>${stf.length}</b> staff clock-in${stf.length > 1 ? 's' : ''} missing</a> (${stfIds.slice(0, 5).map(empLink).join(', ')}${stfIds.length > 5 ? ', <a style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600" onclick="openAttAlertList(\'staff\')">+' + (stfIds.length - 5) + ' more</a>' : ''})` : ''}
+      <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="openAttAlertList()">See all</button>`);
   }
   el.style.display = '';
   el.innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--red);color:#fff;font-size:12.5px;line-height:1.7">
@@ -37939,6 +38468,62 @@ function renderAttendanceAlertStrip() {
     <div style="flex:1">${parts.map(p => `<div>${p}</div>`).join('')}
       <div style="font-size:10.5px;opacity:.85">Overdue more than ${attRules().hours} hours · this reminder stays until it's done</div></div>
   </div>`;
+}
+function jsq(v) { return String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
+/** Click on an overdue-attendance alert: open the right page on the right class / date. */
+function attAlertGo(kind, key, date) {
+  try { closeModal('att-alert-modal'); } catch (e) {}
+  if (kind === 'student') {
+    window._attSelClass = key;
+    if (date) {
+      const mon = d => { const x = new Date(d); const dy = x.getDay(); x.setDate(x.getDate() - (dy === 0 ? 6 : dy - 1)); x.setHours(0, 0, 0, 0); return x; };
+      window._attWeekOffset = Math.round((mon(new Date(date + 'T00:00:00')) - mon(new Date())) / (7 * 24 * 60 * 60 * 1000));
+    }
+    navigate('attendance');
+  } else {
+    const me = _meU(), emp = (db.employees || []).find(e => e.id === key);
+    const ownRec = emp && emp.username && String(emp.username).toLowerCase() === me;
+    // your own missed clock-in: open that date so you can fill it in (if still allowed); otherwise the day's register
+    if (date && (!ownRec || backfillDatesAllowed().includes(date))) _satDate = date;
+    window._satFocusEmp = key;
+    navigate('staffattendance');
+    setTimeout(() => {
+      const row = document.querySelector('[data-emp-row="' + key + '"]');
+      if (row) { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); row.style.transition = 'background .3s'; row.style.background = '#fde8e8'; setTimeout(() => { row.style.background = ''; }, 2500); }
+    }, 250);
+  }
+}
+/** Full clickable list of every overdue register / clock-in the user is told about. */
+function openAttAlertList(only) {
+  const all = myAttendanceAlerts().filter(x => !only || x.kind === only);
+  let ov = document.getElementById('att-alert-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'att-alert-modal'; document.body.appendChild(ov); }
+  const dl = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+  const group = (items, keyOf) => { const m = {}; items.forEach(x => { const k = keyOf(x); (m[k] = m[k] || []).push(x); }); return Object.values(m).sort((a, b) => b.length - a.length || String(a[0].name).localeCompare(b[0].name)); };
+  const section = (title, items, kind) => {
+    if (!items.length) return '';
+    const groups = group(items, x => kind === 'student' ? x.cls : x.empId);
+    return `<div style="font-weight:700;color:var(--navy);margin:10px 0 6px">${title} <span style="color:var(--muted);font-weight:400">(${items.length})</span></div>` +
+      groups.map(g => {
+        const key = kind === 'student' ? g[0].cls : g[0].empId, dates = g.map(x => x.date).sort();
+        return `<div style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px">
+          <div style="flex:1;min-width:0">
+            <a style="font-weight:600;color:var(--navy);cursor:pointer;text-decoration:underline" onclick="attAlertGo('${kind}','${jsq(key)}','${dates[0]}')">${esc(g[0].name)}</a>
+            <span style="font-size:11px;color:var(--red);margin-left:6px">${g.length} day${g.length > 1 ? 's' : ''}</span>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px;line-height:1.7">${dates.map(d => `<a style="cursor:pointer;color:var(--muted);text-decoration:underline;margin-right:8px" onclick="attAlertGo('${kind}','${jsq(key)}','${d}')">${dl(d)}</a>`).join('')}</div>
+          </div>
+          <button class="btn btn-sm btn-gold" onclick="attAlertGo('${kind}','${jsq(key)}','${dates[0]}')">${kind === 'student' ? 'Open register' : 'Open clock-in'}</button>
+        </div>`;
+      }).join('');
+  };
+  ov.innerHTML = `<div class="modal" style="width:min(640px,96vw);max-height:90vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">⏰ Overdue attendance</span><button class="modal-close" onclick="closeModal('att-alert-modal')">✕</button></div>
+    <div style="padding:4px 18px 16px;overflow:auto">
+      <div style="font-size:12px;color:var(--muted)">Overdue more than ${attRules().hours} hours. Click a class, a name or a date to open it.</div>
+      ${all.length ? section('📋 Class registers not taken', all.filter(x => x.kind === 'student'), 'student') + section('🕘 Staff clock-ins missing', all.filter(x => x.kind === 'staff'), 'staff')
+        : '<div style="padding:20px;text-align:center;color:var(--green)">✔ Nothing overdue</div>'}
+    </div></div>`;
+  ov.classList.add('open');
 }
 function checkAttendanceAlertToast() {
   try { renderAttendanceAlertStrip(); } catch (e) {}
@@ -38330,7 +38915,7 @@ function renderStaffAttendance() {
             const r = dayRecords[e.id] || {};
             const statusColor = r.status === 'Late' ? 'var(--amber)' : r.status === 'Absent' ? 'var(--red)' : r.status === 'Present' ? 'var(--green)' : 'var(--muted)';
             return `
-            <tr>
+            <tr data-emp-row="${esc(e.id)}">
               <td>${esc(e.name)}</td>
               <td style="font-size:11px;color:var(--muted)">${esc(e.role || '—')}</td>
               <td>${r.in || '—'}${canFix ? ` <a href="#" onclick="staffEditTime('${e.id}','${_satDate}','in'); return false;" style="font-size:10px;margin-left:4px">✏️</a>` : ''}${r.backfilled ? ' <span title="Filled in later by ' + esc(r.enteredBy || '') + '" style="font-size:10px;color:var(--amber)">📝</span>' : ''}</td>
@@ -38400,7 +38985,9 @@ function slWorkdays(startStr, endStr) {
   let count = 0;
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
     const dow = d.getDay();
-    if (dow !== 0 && dow !== 6) count++;
+    if (dow === 0 || dow === 6) continue;
+    if (typeof isSchoolDay === 'function' && !isSchoolDay(_isoDay(d))) continue; // calendar holiday / break
+    count++;
   }
   return count;
 }
@@ -45270,7 +45857,7 @@ function aidStaffAttendanceReport() {
   const chronic = rows.filter(r => r.rate !== null && r.rate < 80);
   const frequentLate = rows.filter(r => r.Late >= 3).sort((a, b) => b.Late - a.Late);
   const noMarks = rows.filter(r => r.days === 0);
-  const leavePending = (db.staffLeave || []).filter(l => l.status === 'pending').length;
+  const leavePending = (db.staffLeave || []).filter(l => String(l.status || '').toLowerCase() === 'pending').length;
 
   const explain = [];
   if (!staff.length) {
@@ -45748,7 +46335,7 @@ function liveAnalyticsSnapshot(term, clsFilter) {
 
   const wfPending = (db.txHistory || []).filter(t => t.status === 'pending').length
     + (db.skillSubmissions || []).filter(s => s.status === 'pending').length
-    + (db.staffLeave || []).filter(l => l.status === 'pending').length
+    + (db.staffLeave || []).filter(l => String(l.status || '').toLowerCase() === 'pending').length
     + (db.promotionLists || []).filter(p => p.status === 'pending').length;
 
   // Hot alerts
@@ -49025,11 +49612,17 @@ function backfillJournalEntries() {
   (db.expenses || []).forEach(e => {
     if (!isPostedFin(e) || has('expense', e.id)) return;
     const expAcct = findAccountByCategory(e.cat, 'Expense');
-    postJournalEntry(e.date, 'Expense: ' + e.desc, [
-      { account: expAcct ? expAcct.code : '5300', debit: e.amount, credit: 0 },
-      { account: cashAccountForMode(e.mode), debit: 0, credit: e.amount }
-    ], 'expense', e.id);
+    postJournalEntry(e.date, 'Expense: ' + e.desc, expenseJournalLines(e, expAcct ? expAcct.code : '5300'), 'expense', e.id);
     mark('expense', e.id); posted++;
+  });
+
+  (db.statutoryPayments || []).forEach(sp => {
+    if (!sp || sp.status === 'pending' || has('statutory', sp.id)) return;
+    postJournalEntry(sp.date, (sp.kind === 'PAYE' ? 'PAYE paid to GRA' : 'SSNIT paid') + (sp.period ? ' — ' + sp.period : ''), [
+      { account: sp.kind === 'PAYE' ? '2030' : '2020', debit: Number(sp.amount) || 0, credit: 0 },
+      { account: cashAccountForMode(sp.mode), debit: 0, credit: Number(sp.amount) || 0 }
+    ], 'statutory', sp.id);
+    mark('statutory', sp.id); posted++;
   });
 
   (db.txHistory || []).forEach(tx => {
@@ -49155,9 +49748,17 @@ function computeCashPosition(dataObj) {
   });
   let expBank = 0, expMomo = 0, expCash = 0;
   expenses.forEach(e => {
-    if (e.mode === 'Bank') expBank += e.amount || 0;
-    else if (e.mode === 'MoMo') expMomo += e.amount || 0;
-    else expCash += e.amount || 0;
+    const paid = expenseCashPart(e);
+    if (e.mode === 'Bank') expBank += paid;
+    else if (e.mode === 'MoMo') expMomo += paid;
+    else expCash += paid;
+  });
+  // PAYE / SSNIT paid to GRA and SSNIT (they were owed, not expensed, so they only move cash)
+  (dataObj.statutoryPayments || []).forEach(sp => {
+    if (!sp || sp.status === 'pending') return;
+    if (sp.mode === 'Bank') expBank += Number(sp.amount) || 0;
+    else if (sp.mode === 'MoMo') expMomo += Number(sp.amount) || 0;
+    else expCash += Number(sp.amount) || 0;
   });
   const pcIn  = pettyCash.filter(p => p.type === 'receipt' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
   const pcOut = pettyCash.filter(p => p.type === 'payment' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
@@ -54596,6 +55197,64 @@ function tdbSetClass(c) { window._tdbSel = { cls: c }; renderTeacherDashboard();
 
 function tdbAttKey(cls, date) { return cls.replace(/\s/g,'_') + '|' + date; }
 
+// ── "My Best Students" on the teacher dashboard ──
+// Subjects a teacher teaches come from the Timetable (lessons whose teacher is this staff
+// member). If none are set, all subjects of the class shown on the dashboard are used.
+function myTaughtSubjectsIn(cls) {
+  const emp = getMyStaffProfile(); if (!emp) return [];
+  const keys = [String(emp.name || '').trim().toLowerCase(), String(emp.id || '').toLowerCase(), String(emp.username || '').toLowerCase()].filter(Boolean);
+  const pre = String(cls).replace(/\s/g, '_') + '|';
+  const ids = new Set();
+  Object.keys(db.timetable || {}).forEach(k => {
+    const v = db.timetable[k]; if (!v || !k.startsWith(pre)) return;
+    if (keys.includes(String(v.teacher == null ? '' : v.teacher).trim().toLowerCase()) && v.subjectId) ids.add(v.subjectId);
+  });
+  return subjectsForClass(cls).filter(sub => ids.has(sub.id));
+}
+function tdbBestStudentsHtml(cls, term) {
+  const studs = (db.admissions || []).filter(x => x.cls === cls && ['Admitted', 'Continuing', 'Scholarship'].includes(x.status));
+  if (!studs.length) return '';
+  const allSubs = subjectsForClass(cls);
+  const mine = myTaughtSubjectsIn(cls);
+  const subs = mine.length ? mine : allSubs;
+  const medal = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : ordinal(p);
+  const ranked = arr => arr.sort((a, b) => b.v - a.v).map((r, i, a) => Object.assign(r, { pos: 1 + a.filter(o => o.v > r.v).length }));
+  // per subject: top 3 by that subject's total
+  const perSub = subs.map(sub => {
+    const list = ranked(studs.map(x => { const g = getGrade(x.id, sub.id, term); return g && g.score !== null && g.score !== undefined ? { st: x, v: Math.round(g.score * 10) / 10 } : null; }).filter(Boolean)).filter(r => r.pos <= 3);
+    return `<div style="border:1px solid var(--border);border-radius:9px;padding:8px 10px;background:var(--white)">
+      <div style="font-weight:700;color:var(--navy);font-size:12.5px;margin-bottom:4px">${esc(sub.name)}</div>
+      ${list.length ? list.map(r => `<div style="display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0">
+        <span style="width:22px;text-align:center">${medal(r.pos)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.st.name)}</span><b>${r.v}</b><span style="font-size:10px;color:var(--muted);margin-left:3px">/100</span></div>`).join('')
+        : '<div style="font-size:11.5px;color:var(--muted)">No marks yet</div>'}
+    </div>`;
+  }).join('');
+  // overall for the class: report card performance — the same overall average and
+  // Overall Position printed on each student's report card (bsClassRanking)
+  const overall = bsClassRanking(cls, term).filter(r => r.pos <= 5).map(r => ({ st: r.student, v: r.avg, n: r.subjects, pos: r.pos }));
+  const ofN = (db.admissions || []).filter(x => x.cls === cls && ['Admitted', 'Continuing', 'Scholarship'].includes(x.status)).length;
+  return `<div class="card" style="margin-top:16px">
+    <div class="card-header"><span class="card-title">🌟 My Best Students — ${esc(cls)} · ${esc(term)}</span>
+      <button class="btn btn-outline btn-sm" onclick="navigate('beststudents')">All classes →</button></div>
+    <div style="padding:4px 20px 16px;display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:16px">
+      <div>
+        <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:6px">🏆 Overall — report card position</div>
+        ${overall.length ? overall.map(r => `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
+          <span style="width:24px;text-align:center;font-size:${r.pos <= 3 ? 17 : 12}px">${medal(r.pos)}</span>
+          ${bsAvatar(r.st, r.pos === 1 ? 40 : 30)}
+          <div style="flex:1;min-width:0"><div style="font-weight:600;color:var(--navy)">${esc(r.st.name)}</div><div style="font-size:10.5px;color:var(--muted)">${ordinal(r.pos)} out of ${ofN} · ${r.n} subject${r.n !== 1 ? 's' : ''}</div></div>
+          <div style="text-align:right"><b style="color:var(--navy)">${r.v}%</b><div style="font-size:10px;color:var(--muted)">average</div></div>
+        </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No marks entered yet this term</div>'}
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:6px">📚 By subject${mine.length ? ' — the subjects you teach' : ''}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px">${perSub || '<div style="font-size:12px;color:var(--muted)">No subjects</div>'}</div>
+        ${mine.length ? '' : '<div style="font-size:10.5px;color:var(--muted);margin-top:6px">Showing every subject in the class — set your lessons in the Timetable to see just the ones you teach.</div>'}
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderTeacherDashboard() {
   const el = document.getElementById('tdb-inner');
   if (!el) return;
@@ -54717,6 +55376,7 @@ function renderTeacherDashboard() {
       <div class="section-title" style="font-size:22px">${greeting}${(() => { const n = typeof welcomeDisplayName === 'function' ? welcomeDisplayName() : (currentUser ? currentUser.username : ''); return n ? ', ' + esc(n) : ''; })()}.</div>
       <div class="section-sub" style="font-size:13px">${dateStr} · ${esc(termBit)}</div>
     </div>
+    ${typeof bestTeacherBannerHtml === 'function' ? bestTeacherBannerHtml() : ''}
     ${bdayBlock}
     ${(typeof isMobileViewport === 'function' ? isMobileViewport() : (typeof window !== 'undefined' && window.innerWidth <= 768)) && typeof renderHomeShortcutsHtml === 'function' ? renderHomeShortcutsHtml() : ''}
 
@@ -54788,6 +55448,7 @@ function renderTeacherDashboard() {
           </div>`).join('')}
       </div>
     </div>
+    ${(() => { try { return tdbBestStudentsHtml(selClass, currentTerm); } catch (e) { console.warn('my best students', e); return ''; } })()}
   `;
 }
 
@@ -55548,8 +56209,12 @@ function renderBankAccount() {
     rows.push({ date: r.date, desc: r.desc, ref: r.ref, amount: r.amount || 0, direction: 'in', source: 'revenue', sourceLabel: 'Revenue', notes: r.notes, bankAccountId: acctOf(r.bankAccountId) });
   });
   (db.expenses || []).forEach(e => {
-    if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId)) return;
-    rows.push({ date: e.date, desc: e.desc, ref: chequeRefText(e), amount: e.amount || 0, direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
+    if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || expenseCashPart(e) <= 0) return;
+    rows.push({ date: e.date, desc: e.desc + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: chequeRefText(e), amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
+  });
+  (db.statutoryPayments || []).forEach(sp => {
+    if (!sp || sp.mode !== 'Bank' || sp.status === 'pending' || !inAcct(sp.bankAccountId)) return;
+    rows.push({ date: sp.date, desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT') + (sp.period ? ' — ' + sp.period : ''), ref: sp.chequeNo ? 'Chq ' + sp.chequeNo : (sp.ref || ''), amount: Number(sp.amount) || 0, direction: 'out', source: 'expense', sourceLabel: 'Statutory', notes: sp.notes || '', bankAccountId: acctOf(sp.bankAccountId) });
   });
   const _voided = feeTxVoidedByClearIds();
   (db.txHistory || []).forEach(tx => {
@@ -55761,7 +56426,10 @@ function bankAccountBalance(acctId) {
 
   const expOut = (db.expenses || [])
     .filter(e => isPostedFin(e) && e.mode === 'Bank' && acctOf(e.bankAccountId) === acctId)
-    .reduce((a,e) => a + (e.amount||0), 0);
+    .reduce((a,e) => a + expenseCashPart(e), 0)
+    + (db.statutoryPayments || [])
+    .filter(sp => sp && sp.mode === 'Bank' && sp.status !== 'pending' && acctOf(sp.bankAccountId) === acctId)
+    .reduce((a,sp) => a + (Number(sp.amount)||0), 0);
 
   const feeIn = (db.txHistory || [])
     .filter(t => ({payment:1,adjustment_add:1,adjustment_sub:1,clear:1})[t.type] && isApprovedFeeTx(t) && t.method === 'Bank' && acctOf(t.bankAccountId) === acctId)
@@ -56130,10 +56798,17 @@ function buildBankCashBookRows(acctId, opts) {
     });
   });
   (db.expenses || []).forEach(e => {
-    if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || !inRange(e.date)) return;
+    if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || !inRange(e.date) || expenseCashPart(e) <= 0) return;
     rows.push({
-      id: 'exp-' + e.id, date: e.date || '', desc: e.desc || 'Expense', ref: e.chequeNo || e.ref || '',
-      amount: e.amount || 0, direction: 'out', source: 'expense', sourceId: e.id
+      id: 'exp-' + e.id, date: e.date || '', desc: (e.desc || 'Expense') + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: e.chequeNo || e.ref || '',
+      amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceId: e.id
+    });
+  });
+  (db.statutoryPayments || []).forEach(sp => {
+    if (!sp || sp.mode !== 'Bank' || sp.status === 'pending' || !inAcct(sp.bankAccountId) || !inRange(sp.date)) return;
+    rows.push({
+      id: 'stat-' + sp.id, date: sp.date || '', desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT'), ref: sp.chequeNo || sp.ref || '',
+      amount: Number(sp.amount) || 0, direction: 'out', source: 'statutory', sourceId: sp.id
     });
   });
   const _voided = feeTxVoidedByClearIds();
@@ -56420,7 +57095,8 @@ function runInternalBankReconciliation() {
     isApprovedFeeTx(t) && t.method === 'Bank' && { payment:1, adjustment_add:1, adjustment_sub:1, clear:1 }[t.type]
   ).reduce((a, t) => a + (t.amount || 0) * (t.type === 'adjustment_sub' || t.type === 'clear' ? -1 : 1), 0);
   const rev = (db.revenue || []).filter(r => isPostedFin(r) && r.mode === 'Bank').reduce((a, r) => a + (r.amount || 0), 0);
-  const exp = (db.expenses || []).filter(e => isPostedFin(e) && e.mode === 'Bank').reduce((a, e) => a + (e.amount || 0), 0);
+  const exp = (db.expenses || []).filter(e => isPostedFin(e) && e.mode === 'Bank').reduce((a, e) => a + expenseCashPart(e), 0)
+    + (db.statutoryPayments || []).filter(sp => sp && sp.mode === 'Bank' && sp.status !== 'pending').reduce((a, sp) => a + (Number(sp.amount) || 0), 0);
   const led = (db.bankLedger || []).filter(b => b.status !== 'pending').reduce((a, b) => a + (b.direction === 'in' ? b.amount : -b.amount), 0);
   const adm = (db.admissions || []).filter(s => s.fee && s.feeMode === 'Bank').reduce((a, s) => a + (s.fee || 0), 0);
   const openings = accts.reduce((s, a) => s + (a.openingBalance || 0), 0);
@@ -57904,8 +58580,12 @@ function computeBalanceSheetTotalsFromSnapshot(dataObj) {
   // gross + employer cost when a run posts, so auto-adding the cumulative accrued
   // SSNIT/PAYE on top double-counted money already reflected in Cash and Equity, and
   // made this snapshot's Net Assets never actually equal its Total Equity.
-  const ssnit = parseFloat(dataObj.bsSsnitPayable || 0);
-  const paye  = parseFloat(dataObj.bsPayePayable  || 0);
+  // Payroll is posted on an accrual basis: PAYE / SSNIT still owed sit in the ledger (2030 / 2020).
+  const _snapOwed = code => { let d = 0, c = 0; (dataObj.journalEntries || []).forEach(je => (je.lines || []).forEach(l => { if (l.account === code) { d += l.debit || 0; c += l.credit || 0; } })); return Math.round((c - d) * 100) / 100; };
+  // Once the balance-sheet figures live in the ledger (bsLedgerMigrated), the ledger is the
+  // figure — bsSsnitPayable / bsPayePayable are only a mirror of it and may be stale.
+  const ssnit = dataObj.bsLedgerMigrated ? _snapOwed('2020') : parseFloat(dataObj.bsSsnitPayable || 0);
+  const paye  = dataObj.bsLedgerMigrated ? _snapOwed('2030') : parseFloat(dataObj.bsPayePayable  || 0);
   const salaries        = parseFloat(dataObj.bsSalariesPayable || 0);
   const accountsPayable = parseFloat(dataObj.bsAccountsPayable || 0);
   const otherPayables   = parseFloat(dataObj.bsOtherPayables   || 0);
