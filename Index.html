@@ -6338,6 +6338,7 @@
         </div>
       </div>
 
+      <div id="dash-best-teacher"></div>
       <div id="dash-term-banner"></div>
       <div id="dash-birthday-banner"></div>
       <div id="dash-home-shortcuts" class="dash-home-shortcuts" aria-label="Home shortcuts"></div>
@@ -15034,6 +15035,7 @@ const MODULE_DEFS = {
       { icon:'🎓', label:'Grading Setup',      action:'openGradingSetupModal', adminOnly:true },
       { icon:'📝', label:'Assessment Categories', action:'openGradeCatsModal', adminOnly:true },
       { icon:'🗒️', label:'Report Card Traits & Remarks', action:'openRcTraitsSetup', adminOnly:true },
+      { icon:'🏆', label:'Best Teacher of the Term', action:'openBestTeacherSetup', adminOnly:true },
       { icon:'🏠', label:'Section/House Setup', action:'openHouseSetupModal', adminOnly:true },
       { icon:'✅', label:'Approval Workflow',  action:'openApprovalWorkflowModal', adminOnly:true },
       { icon:'🔒', label: () => isYearLocked() ? '🔓 Unlock Academic Year' : '🔒 Lock Academic Year', action:'toggleYearLock', adminOnly:true },
@@ -17483,6 +17485,157 @@ function ensureShareButtons() {
   });
 }
 
+// ══════════════ BEST TEACHER OF THE TERM ══════════════
+// Chosen in Settings → Best Teacher of the Term (Admin / Headteacher). Shown with the
+// teacher's picture at the top of the Dashboard from the day it's announced until the end
+// of the first week of the next term (next term's start date + 6 days, from the Academic
+// Calendar). The end date can be changed in Settings (e.g. after Term 3, when the next
+// year's dates aren't set yet). Stored per term in db.bestTeachers[term].
+function bestTeacherDefaultUntil(term) {
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const i = TERMS.indexOf(term), next = i >= 0 && i < TERMS.length - 1 ? terms[TERMS[i + 1]] : null;
+  if (next && next.start) { const d = new Date(next.start + 'T00:00:00'); d.setDate(d.getDate() + 6); return _isoDay(d); }
+  const cur = terms[term];
+  if (cur && cur.end) { const d = new Date(cur.end + 'T00:00:00'); d.setDate(d.getDate() + 42); return _isoDay(d); } // ~6 weeks vacation fallback
+  return '';
+}
+function bestTeacherUntil(term, rec) { return (rec && rec.showUntil) || bestTeacherDefaultUntil(term); }
+/** The award to show today, or null. The most recent term wins if two overlap. */
+function currentBestTeacher() {
+  const all = db.bestTeachers || {}, t = today();
+  for (let i = TERMS.length - 1; i >= 0; i--) {
+    const term = TERMS[i], rec = all[term];
+    if (!rec || !rec.name) continue;
+    const from = rec.showFrom || '', until = bestTeacherUntil(term, rec);
+    if ((!from || t >= from) && (!until || t <= until)) return Object.assign({ term, until }, rec);
+  }
+  return null;
+}
+function renderBestTeacherBanner() {
+  const host = document.getElementById('dash-best-teacher');
+  if (!host) return;
+  const b = currentBestTeacher();
+  if (!b) { host.innerHTML = ''; return; }
+  const initials = String(b.name || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+  host.innerHTML = `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:18px;padding:16px 20px;border-radius:14px;
+      background:linear-gradient(120deg,var(--navy) 0%,#1d3a6b 100%);color:#fff;box-shadow:0 6px 18px rgba(18,40,76,.18);position:relative;overflow:hidden">
+    <div style="position:absolute;right:-20px;top:-30px;font-size:130px;opacity:.07;pointer-events:none">🏆</div>
+    ${b.photo
+      ? `<img src="${b.photo}" alt="${esc(b.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid var(--gold2);box-shadow:0 0 0 4px rgba(201,168,76,.25);flex-shrink:0">`
+      : `<div style="width:96px;height:96px;border-radius:50%;background:var(--gold2);color:var(--navy);display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700;flex-shrink:0">${esc(initials)}</div>`}
+    <div style="flex:1;min-width:200px">
+      <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--gold2);font-weight:700">🏆 Best Teacher of ${esc(b.term)}</div>
+      <div style="font-family:'Playfair Display',serif;font-size:24px;font-weight:700;margin:2px 0">${esc(b.name)}</div>
+      ${b.subtitle ? `<div style="font-size:12.5px;color:rgba(255,255,255,.75)">${esc(b.subtitle)}</div>` : ''}
+      ${b.citation ? `<div style="font-size:13px;margin-top:6px;font-style:italic;color:rgba(255,255,255,.92)">“${esc(b.citation)}”</div>` : ''}
+    </div>
+    <div style="font-size:24px">👏</div>
+  </div>`;
+}
+
+// ── Settings ──
+let _btTerm = null, _btPhoto = null;
+function openBestTeacherSetup(term) {
+  if (!currentUser || !['Admin', 'Headteacher'].includes(currentUser.role)) { toast('⛔ Only Admin or Headteacher can set the Best Teacher'); return; }
+  _btTerm = term || (typeof getCurrentTermStatus === 'function' && getCurrentTermStatus().term) || TERMS[0];
+  const rec = (db.bestTeachers || {})[_btTerm] || {};
+  _btPhoto = rec.photo || null;
+  let ov = document.getElementById('best-teacher-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'best-teacher-modal'; document.body.appendChild(ov); }
+  const emps = (db.employees || []).filter(e => e && e.name && (!e.status || !/inactive|terminated|left|resigned/i.test(e.status)));
+  const overview = TERMS.map(t => { const r = (db.bestTeachers || {})[t];
+    return `<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 10px;border-radius:20px;font-size:11.5px;cursor:pointer;border:1px solid ${t === _btTerm ? 'var(--gold)' : 'var(--border)'};background:${t === _btTerm ? 'var(--gold2)' : 'var(--white)'}" onclick="openBestTeacherSetup('${esc(t)}')">${esc(t)}${r && r.name ? ' · ' + esc(r.name) : ''}</span>`; }).join('');
+  const def = bestTeacherDefaultUntil(_btTerm);
+  ov.innerHTML = `<div class="modal" style="width:min(560px,96vw);max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🏆 Best Teacher of the Term</span><button class="modal-close" onclick="closeModal('best-teacher-modal')">✕</button></div>
+    <div style="overflow:auto;padding:14px 20px">
+      <div style="margin-bottom:12px">${overview}</div>
+      <div class="form-group"><label>Teacher *</label>
+        <select id="bt-emp" onchange="btEmpChanged()">
+          <option value="">— Choose a teacher —</option>
+          ${emps.map(e => `<option value="${esc(e.id)}" ${rec.empId === e.id ? 'selected' : ''}>${esc(e.name)}${e.role || e.position ? ' — ' + esc(e.role || e.position) : ''}</option>`).join('')}
+          <option value="__other__" ${rec.name && !rec.empId ? 'selected' : ''}>✏️ Someone not on the staff list…</option>
+        </select>
+      </div>
+      <div class="form-group" id="bt-name-wrap" style="display:${rec.name && !rec.empId ? '' : 'none'}"><label>Name *</label><input id="bt-name" value="${esc(rec.empId ? '' : (rec.name || ''))}"></div>
+      <div class="form-group"><label>Subject / class (optional)</label><input id="bt-sub" value="${esc(rec.subtitle || '')}" placeholder="e.g. Mathematics · Basic 6 Class Teacher"></div>
+      <div class="form-group"><label>Picture</label>
+        <div style="display:flex;align-items:center;gap:12px">
+          <div id="bt-photo-prev" style="width:84px;height:84px;border-radius:50%;background:var(--cream2);display:flex;align-items:center;justify-content:center;overflow:hidden;border:2px solid var(--border);flex-shrink:0">
+            ${_btPhoto ? `<img src="${_btPhoto}" style="width:100%;height:100%;object-fit:cover">` : '<span style="font-size:28px">🧑‍🏫</span>'}</div>
+          <div><input type="file" id="bt-photo" accept="image/*" onchange="btPhotoPicked(this)">
+            <div style="font-size:11px;color:var(--muted);margin-top:4px">A clear head-and-shoulders photo works best. It's resized automatically.</div>
+            ${_btPhoto ? `<a href="#" style="font-size:11.5px;color:var(--red)" onclick="_btPhoto=null;document.getElementById('bt-photo-prev').innerHTML='<span style=&quot;font-size:28px&quot;>🧑‍🏫</span>';return false">Remove picture</a>` : ''}</div>
+        </div>
+      </div>
+      <div class="form-group"><label>Citation (optional)</label><textarea id="bt-cite" rows="2" placeholder="e.g. For outstanding dedication and the best class results this term">${esc(rec.citation || '')}</textarea></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <div class="form-group"><label>Show from</label><input type="date" id="bt-from" value="${esc(rec.showFrom || today())}"></div>
+        <div class="form-group"><label>Show until</label><input type="date" id="bt-until" value="${esc(rec.showUntil || def)}"></div>
+      </div>
+      <div style="font-size:11px;color:var(--muted)">By default it shows until the end of the first week of the next term${def ? ' (' + esc(def) + ')' : ' — set the next term\'s start date in Academic Calendar, or pick a date'}.</div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:space-between">
+      ${(db.bestTeachers || {})[_btTerm] ? `<button class="btn btn-danger" onclick="btRemove()">🗑️ Remove</button>` : '<span></span>'}
+      <span style="display:flex;gap:8px"><button class="btn btn-outline" onclick="closeModal('best-teacher-modal')">Cancel</button><button class="btn btn-primary" onclick="btSave()">💾 Save & show</button></span>
+    </div>
+  </div>`;
+  ov.classList.add('open');
+}
+function btEmpChanged() {
+  const v = (document.getElementById('bt-emp') || {}).value;
+  const w = document.getElementById('bt-name-wrap'); if (w) w.style.display = v === '__other__' ? '' : 'none';
+  const e = (db.employees || []).find(x => x.id === v);
+  const sub = document.getElementById('bt-sub');
+  if (e && sub && !sub.value) sub.value = e.role || e.position || '';
+}
+function btPhotoPicked(input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  if (!/^image\//.test(f.type)) { toast('⚠ Choose an image file'); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      // square crop, 360px, JPEG — small enough to sync quickly to every device
+      const side = Math.min(img.width, img.height), size = 360;
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      _btPhoto = c.toDataURL('image/jpeg', 0.82);
+      const p = document.getElementById('bt-photo-prev'); if (p) p.innerHTML = `<img src="${_btPhoto}" style="width:100%;height:100%;object-fit:cover">`;
+    };
+    img.onerror = () => toast('⚠ Could not read that picture', 'error');
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+}
+function btSave() {
+  const g = id => (document.getElementById(id) || {}).value || '';
+  const empId = g('bt-emp');
+  if (!empId) { toast('⚠ Choose a teacher'); return; }
+  const emp = (db.employees || []).find(x => x.id === empId);
+  const name = empId === '__other__' ? g('bt-name').trim() : (emp ? emp.name : '');
+  if (!name) { toast('⚠ Enter the teacher\'s name'); return; }
+  const from = g('bt-from'), until = g('bt-until');
+  if (from && until && until < from) { toast('⚠ "Show until" must be after "Show from"'); return; }
+  if (!db.bestTeachers || typeof db.bestTeachers !== 'object') db.bestTeachers = {};
+  db.bestTeachers[_btTerm] = {
+    empId: empId === '__other__' ? '' : empId, name, subtitle: g('bt-sub').trim(), citation: g('bt-cite').trim(),
+    photo: _btPhoto || '', showFrom: from, showUntil: until !== bestTeacherDefaultUntil(_btTerm) ? until : '',
+    setBy: currentUser ? currentUser.username : '', setAt: new Date().toISOString()
+  };
+  saveDb();
+  closeModal('best-teacher-modal');
+  try { renderBestTeacherBanner(); } catch (e) {}
+  toast('🏆 ' + name + ' is Best Teacher of ' + _btTerm);
+}
+function btRemove() {
+  if (!confirm('Remove the Best Teacher for ' + _btTerm + '?')) return;
+  delete db.bestTeachers[_btTerm];
+  saveDb(); closeModal('best-teacher-modal');
+  try { renderBestTeacherBanner(); } catch (e) {}
+  toast('Removed');
+}
+
 function renderDashboard() {
   try { injectHomeShortcuts('dash-home-shortcuts'); } catch (e) {}
   try { initMobileVersion(); } catch (e) {}
@@ -17504,6 +17657,7 @@ function renderDashboard() {
   } catch (e) {}
   // Role-based section visibility + quick actions
   try { applyDashboardRoleView(); } catch (e) {}
+  try { renderBestTeacherBanner(); } catch (e) {}
   renderSchoolConcerns();
   renderModuleOverview();
   // Integrity strip under KPIs / above concerns
@@ -37913,6 +38067,47 @@ function renderStaffAttendance() {
 
 // ══════════════ STAFF LEAVE ══════════════
 let _slShowRequestForm = false;
+// ── PERMISSION (separate from Leave) ──
+// A teacher asks permission to be absent (hospital visit, family matter, errand…) for a
+// day, a few days or part of a day. Permissions have their own button, form and lists,
+// and never count against the annual leave balance — but approving one has exactly the
+// same effect as approving leave: the day(s) are marked excused in Staff Attendance
+// (not Absent). Stored in db.staffLeave with kind:'permission' so one approval path serves both.
+let _slShowPermForm = false;
+function slIsPermission(l) { return !!l && l.kind === 'permission'; }
+function slPermWhen(l) { return l.partDay && l.fromTime ? l.startDate + ' · ' + l.fromTime + (l.toTime ? '–' + l.toTime : '') : (l.startDate === l.endDate ? l.startDate : l.startDate + ' → ' + l.endDate); }
+function togglePermissionForm() { _slShowPermForm = !_slShowPermForm; renderStaffLeave(); }
+function slPermPartDayChanged() {
+  const on = (document.getElementById('sp-req-partday') || {}).checked;
+  const t = document.getElementById('sp-perm-times'); if (t) t.style.display = on ? 'flex' : 'none';
+  const e = document.getElementById('sp-req-end'), st = document.getElementById('sp-req-start');
+  if (e && st) { if (on) { e.value = st.value; e.disabled = true; } else e.disabled = false; }
+}
+function submitPermissionRequest() {
+  const myEmp = getMyEmployeeRecord();
+  if (!myEmp) { toast('⚠ Your account isn\'t linked to a staff profile yet'); return; }
+  const g = id => (document.getElementById(id) || {}).value || '';
+  const start = g('sp-req-start'), partDay = !!(document.getElementById('sp-req-partday') || {}).checked;
+  const end = partDay ? start : g('sp-req-end');
+  const fromTime = partDay ? g('sp-req-from') : '', toTime = partDay ? g('sp-req-to') : '';
+  const reason = g('sp-req-reason').trim(), category = g('sp-req-cat');
+  if (!start || !end) { toast('⚠ Pick the date(s)'); return; }
+  if (end < start) { toast('⚠ End date can\'t be before start date'); return; }
+  if (partDay && (!fromTime || !toTime || toTime <= fromTime)) { toast('⚠ Set a From and To time (To after From)'); return; }
+  if (!reason) { toast('⚠ Give a reason for the permission'); return; }
+  if (!db.staffLeave) db.staffLeave = [];
+  db.staffLeave.push({
+    id: 'PM' + (db.nextLeaveId++), kind: 'permission', empId: myEmp.id,
+    type: 'Permission' + (category ? ' — ' + category : ''), category,
+    startDate: start, endDate: end, days: slWorkdays(start, end), partDay, fromTime, toTime, reason,
+    status: 'Pending', requestedBy: currentUser.username || currentUser.role, requestedAt: Date.now(),
+    decidedBy: null, decidedAt: null, decisionNote: null
+  });
+  saveDb();
+  _slShowPermForm = false;
+  renderStaffLeave();
+  toast('✅ Permission request submitted — awaiting approval');
+}
 let _slFilterStatus = '__ALL__';
 
 function slWorkdays(startStr, endStr) {
@@ -37937,7 +38132,7 @@ function isLeaveApprover() { return currentUser && leaveApproverRoles().includes
 // but don't draw down the annual balance (matches typical Ghanaian HR policy).
 function leaveUsedInYear(empId, year) {
   return (db.staffLeave || [])
-    .filter(l => l.empId === empId && l.status === 'Approved' && l.type === 'Annual Leave' && (l.startDate||'').startsWith(String(year)))
+    .filter(l => l.empId === empId && l.status === 'Approved' && !slIsPermission(l) && l.type === 'Annual Leave' && (l.startDate||'').startsWith(String(year)))
     .reduce((a,l) => a + (l.days||0), 0);
 }
 
@@ -37979,7 +38174,7 @@ function cancelLeaveRequest(id) {
   db.staffLeave.splice(idx, 1);
   saveDb();
   renderStaffLeave();
-  toast('🗑️ Leave request withdrawn');
+  toast(slIsPermission(rec) ? '🗑️ Permission request withdrawn' : '🗑️ Leave request withdrawn');
 }
 
 function approveLeaveRequest(id) {
@@ -37998,25 +38193,25 @@ function approveLeaveRequest(id) {
     const dateStr = d.toISOString().slice(0,10);
     if (!db.staffAttendance[dateStr]) db.staffAttendance[dateStr] = {};
     const existing = db.staffAttendance[dateStr][rec.empId];
-    if (!existing || !existing.in) db.staffAttendance[dateStr][rec.empId] = { status: 'On Leave', leaveType: rec.type };
+    if (!existing || !existing.in) db.staffAttendance[dateStr][rec.empId] = { status: 'On Leave', leaveType: rec.type, permission: slIsPermission(rec) || undefined };
   }
   saveDb();
   renderStaffLeave();
-  toast('✅ Leave approved');
+  toast(slIsPermission(rec) ? '✅ Permission approved' : '✅ Leave approved');
 }
 
 function rejectLeaveRequest(id) {
   if (!requireRole(...leaveApproverRoles())) return;
   const rec = (db.staffLeave||[]).find(l => l.id === id);
   if (!rec || rec.status !== 'Pending') return;
-  const note = prompt('Reason for rejecting this leave request (optional):', '') || '';
+  const note = prompt('Reason for rejecting this ' + (slIsPermission(rec) ? 'permission' : 'leave') + ' request (optional):', '') || '';
   rec.status = 'Rejected';
   rec.decidedBy = currentUser.username || currentUser.role;
   rec.decidedAt = Date.now();
   rec.decisionNote = note;
   saveDb();
   renderStaffLeave();
-  toast('❌ Leave request rejected');
+  toast(slIsPermission(rec) ? '❌ Permission request rejected' : '❌ Leave request rejected');
 }
 
 function slStatusBadge(status) {
@@ -38040,7 +38235,8 @@ function renderStaffLeave() {
     const entitlement = myEmp.leaveEntitlement ?? 15;
     const used = leaveUsedInYear(myEmp.id, year);
     const balance = Math.max(0, entitlement - used);
-    const mine = all.filter(l => l.empId === myEmp.id).sort((a,b) => b.requestedAt - a.requestedAt);
+    const mine = all.filter(l => l.empId === myEmp.id && !slIsPermission(l)).sort((a,b) => b.requestedAt - a.requestedAt);
+    const myPerms = all.filter(l => l.empId === myEmp.id && slIsPermission(l)).sort((a,b) => b.requestedAt - a.requestedAt);
 
     selfCard = `
       <div class="card" style="margin-bottom:16px">
@@ -38078,6 +38274,43 @@ function renderStaffLeave() {
             </tr>`).join('')}
           </tbody></table>` : `<div style="font-size:12px;color:var(--muted);padding-top:8px">No leave requests yet</div>`}
         </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-header">
+          <span class="card-title">🙋 My Permissions</span>
+          <button class="btn btn-gold btn-sm" onclick="togglePermissionForm()">${_slShowPermForm ? '✕ Cancel' : '+ Request Permission'}</button>
+        </div>
+        <div style="padding:6px 20px 0;font-size:11.5px;color:var(--muted)">Ask permission to be absent for part of a day or a few days. Permissions don't use your annual leave.</div>
+        ${_slShowPermForm ? `
+        <div style="padding:14px 20px 16px">
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <div class="form-group"><label>Reason type</label>
+              <select id="sp-req-cat"><option>Medical / hospital</option><option>Family matter</option><option>Funeral</option><option>Official duty</option><option>Personal errand</option><option>Other</option></select>
+            </div>
+            <div class="form-group"><label>Date</label><input type="date" id="sp-req-start" value="${today()}" onchange="slPermPartDayChanged()"></div>
+            <div class="form-group"><label>Until</label><input type="date" id="sp-req-end" value="${today()}"></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;cursor:pointer;margin:2px 0 6px">
+            <input type="checkbox" id="sp-req-partday" onchange="slPermPartDayChanged()"> Part of the day only
+          </label>
+          <div id="sp-perm-times" style="display:none;gap:12px;flex-wrap:wrap">
+            <div class="form-group"><label>From</label><input type="time" id="sp-req-from" value="10:00"></div>
+            <div class="form-group"><label>To</label><input type="time" id="sp-req-to" value="12:00"></div>
+          </div>
+          <div class="form-group full"><label>Reason *</label><textarea id="sp-req-reason" rows="2" placeholder="e.g. Hospital appointment for my child"></textarea></div>
+          <button class="btn btn-primary btn-sm" onclick="submitPermissionRequest()">Submit Permission Request</button>
+        </div>` : ''}
+        <div style="padding:0 20px 16px">
+          ${myPerms.length ? `<table><thead><tr><th>Reason</th><th>When</th><th>Status</th><th></th></tr></thead><tbody>
+            ${myPerms.map(l => `<tr>
+              <td>${esc(l.category || 'Permission')}<div style="font-size:10.5px;color:var(--muted)">${esc(l.reason || '')}</div></td>
+              <td style="white-space:nowrap">${esc(slPermWhen(l))}</td>
+              <td>${slStatusBadge(l.status)}${l.status==='Rejected' && l.decisionNote ? `<div style="font-size:10px;color:var(--muted)">${esc(l.decisionNote)}</div>` : ''}</td>
+              <td>${l.status==='Pending' ? `<button class="btn btn-sm btn-outline" onclick="cancelLeaveRequest('${l.id}')">Withdraw</button>` : ''}</td>
+            </tr>`).join('')}
+          </tbody></table>` : `<div style="font-size:12px;color:var(--muted);padding-top:8px">No permission requests yet</div>`}
+        </div>
       </div>`;
   } else if (currentUser && !isBackOffice) {
     selfCard = `
@@ -38093,10 +38326,28 @@ function renderStaffLeave() {
   // ── Pending approvals (visible to approver roles) ──
   let approvalsCard = '';
   if (approver) {
-    const pending = all.filter(l => l.status === 'Pending').sort((a,b) => a.requestedAt - b.requestedAt);
+    const pendingAll = all.filter(l => l.status === 'Pending').sort((a,b) => a.requestedAt - b.requestedAt);
+    const pendingPerms = pendingAll.filter(slIsPermission);
+    const pending = pendingAll.filter(l => !slIsPermission(l));
     approvalsCard = `
       <div class="card" style="margin-bottom:16px">
-        <div class="card-header"><span class="card-title">📥 Pending Approvals</span><span style="font-size:11px;color:var(--muted)">${pending.length} waiting</span></div>
+        <div class="card-header"><span class="card-title">🙋 Permission Requests</span><span style="font-size:11px;color:var(--muted)">${pendingPerms.length} waiting</span></div>
+        <div style="overflow-x:auto">
+          ${pendingPerms.length ? `<table><thead><tr><th>Staff</th><th>Reason</th><th>When</th><th></th></tr></thead><tbody>
+            ${pendingPerms.map(l => { const emp = (db.employees||[]).find(e=>e.id===l.empId); return `<tr>
+                <td>${esc(emp ? emp.name : 'Unknown')}</td>
+                <td style="max-width:260px"><b>${esc(l.category || 'Permission')}</b><div style="font-size:11px;color:var(--muted)">${esc(l.reason || '—')}</div></td>
+                <td style="white-space:nowrap">${esc(slPermWhen(l))}</td>
+                <td style="white-space:nowrap">
+                  <button class="btn btn-sm btn-gold" onclick="approveLeaveRequest('${l.id}')">✅ Approve</button>
+                  <button class="btn btn-sm btn-outline" onclick="rejectLeaveRequest('${l.id}')">❌ Reject</button>
+                </td></tr>`; }).join('')}
+          </tbody></table>` : `<div class="empty-state" style="padding:20px"><div class="icon">✅</div>No permission requests waiting</div>`}
+        </div>
+      </div>`;
+    approvalsCard += `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-header"><span class="card-title">📥 Leave Requests</span><span style="font-size:11px;color:var(--muted)">${pending.length} waiting</span></div>
         <div style="overflow-x:auto">
           ${pending.length ? `<table><thead><tr><th>Staff</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th></th></tr></thead><tbody>
             ${pending.map(l => {
@@ -38129,11 +38380,13 @@ function renderStaffLeave() {
 
   // ── Back-office: full staff-wide leave register ──
   const filtered = _slFilterStatus === '__ALL__' ? all : all.filter(l => l.status === _slFilterStatus);
-  const sorted = filtered.slice().sort((a,b) => b.requestedAt - a.requestedAt);
+  const sortedAll = filtered.slice().sort((a,b) => b.requestedAt - a.requestedAt);
+  const sorted = sortedAll.filter(l => !slIsPermission(l));
+  const sortedPerms = sortedAll.filter(slIsPermission);
 
   el.innerHTML = `
     <div class="section-header">
-      <div><div class="section-title">🏖️ Staff Leave</div><div class="section-sub">Requests, approvals, and balances for all staff</div></div>
+      <div><div class="section-title">🏖️ Staff Leave & Permissions</div><div class="section-sub">Leave and permission requests, approvals, and balances for all staff</div></div>
       <select onchange="_slFilterStatus=this.value; renderStaffLeave();" style="padding:7px 12px;border:1px solid var(--border);border-radius:8px;font-size:12.5px">
         <option value="__ALL__" ${_slFilterStatus==='__ALL__'?'selected':''}>All statuses</option>
         <option value="Pending" ${_slFilterStatus==='Pending'?'selected':''}>Pending</option>
@@ -38161,6 +38414,21 @@ function renderStaffLeave() {
             </tr>`;
           }).join('')}
         </tbody></table>` : `<div class="empty-state" style="padding:24px"><div class="icon">📭</div>No leave records</div>`}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-header"><span class="card-title">🙋 All Permissions (${year})</span><span style="font-size:11px;color:var(--muted)">${sortedPerms.length} record${sortedPerms.length!==1?'s':''}</span></div>
+      <div style="overflow-x:auto">
+        ${sortedPerms.length ? `<table><thead><tr><th>Staff</th><th>Reason</th><th>When</th><th>Status</th><th>Decided By</th></tr></thead><tbody>
+          ${sortedPerms.map(l => { const emp = (db.employees||[]).find(e=>e.id===l.empId); return `<tr>
+              <td>${esc(emp ? emp.name : 'Unknown')}</td>
+              <td>${esc(l.category || 'Permission')}<div style="font-size:10.5px;color:var(--muted)">${esc(l.reason || '')}</div></td>
+              <td style="white-space:nowrap">${esc(slPermWhen(l))}</td>
+              <td>${slStatusBadge(l.status)}</td>
+              <td style="font-size:11px;color:var(--muted)">${l.decidedBy ? esc(l.decidedBy) : '—'}</td>
+            </tr>`; }).join('')}
+        </tbody></table>` : `<div class="empty-state" style="padding:24px"><div class="icon">📭</div>No permission records</div>`}
       </div>
     </div>`;
 }
