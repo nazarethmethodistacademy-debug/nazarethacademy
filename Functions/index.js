@@ -290,12 +290,48 @@ exports.listUsers = functions.https.onCall(async (data, context) => {
  * ─────────────────────────────────────────────────────────────
  */
 
-function yearRef(yearKey, sub) {
+function cleanYearKey(yearKey) {
   const key = String(yearKey || '').trim();
   if (!/^[a-zA-Z0-9_\-]+$/.test(key)) {
     throw new functions.https.HttpsError('invalid-argument', 'Invalid year key.');
   }
-  return db.ref(`nazareth_academy/${key}/${sub}`);
+  return key;
+}
+function yearRef(yearKey, sub) {
+  return db.ref(`nazareth_academy/${cleanYearKey(yearKey)}/${sub}`);
+}
+
+/**
+ * ── Private payroll area ──
+ * nazareth_private/{yearKey}/ holds everything about pay, readable ONLY by
+ * Admin and Bursar (see database.rules.json) and writable only from here:
+ *   employeePay/{empId}  salary, allowances, bank, SSNIT, TIN, tax exemptions
+ *   payrollRuns          every posted payroll run (gross / deductions / net per person)
+ *   nextPrId             payroll run id counter
+ *   migrated             true once this year's data has been moved here
+ * The shared year node keeps only the staff directory (name, role, username…)
+ * that attendance, leave, timetable and dashboards need for every user.
+ */
+function privRef(yearKey, sub) {
+  return db.ref(`nazareth_private/${cleanYearKey(yearKey)}` + (sub ? '/' + sub : ''));
+}
+const PAY_FIELDS = ['salary', 'transport', 'housing', 'otherAllow', 'bank', 'account', 'ssnit', 'tin',
+  'tier2Scheme', 'exemptSsnit', 'exemptTier2', 'exemptPaye', 'notes'];
+/** Split one employee record into { pub, pay }. */
+function splitEmployee(e) {
+  const pub = {}, pay = {};
+  Object.keys(e || {}).forEach(k => {
+    if (PAY_FIELDS.includes(k)) pay[k] = e[k];
+    else pub[k] = e[k];
+  });
+  return { pub, pay };
+}
+/** Payroll runs live in the private area once a year is migrated; before that, in the shared node. */
+async function runsRefs(yearKey) {
+  const migrated = (await privRef(yearKey, 'migrated').once('value')).val() === true;
+  return migrated
+    ? { runsRef: privRef(yearKey, 'payrollRuns'), idRef: privRef(yearKey, 'nextPrId') }
+    : { runsRef: yearRef(yearKey, 'payrollRuns'), idRef: yearRef(yearKey, 'nextPrId') };
 }
 
 /**
@@ -351,19 +387,22 @@ exports.saveEmployee = functions.https.onCall(async (data, context) => {
     exemptPaye: !!input.exemptPaye,
   };
 
+  // Pay details go to the private area; the shared staff list never holds them.
+  const { pub, pay } = splitEmployee(record);
   if (assignedId) {
     // Editing an existing employee
     const idx = employees.findIndex(e => e.id === assignedId);
     if (idx === -1) {
       throw new functions.https.HttpsError('not-found', 'Employee not found.');
     }
-    employees[idx] = { ...employees[idx], ...record, id: assignedId };
-    await empRef.set(employees);
+    const kept = splitEmployee(employees[idx]).pub; // drops any pay fields left from before
+    employees[idx] = { ...kept, ...pub, id: assignedId };
+    await Promise.all([empRef.set(employees), privRef(yearKey, 'employeePay/' + assignedId).set(pay)]);
   } else {
     // New hire — assign the next id
     assignedId = 'EMP-' + String(nextId).padStart(4, '0');
-    employees.push({ ...record, id: assignedId });
-    await Promise.all([empRef.set(employees), idRef.set(nextId + 1)]);
+    employees.push({ ...pub, id: assignedId });
+    await Promise.all([empRef.set(employees), idRef.set(nextId + 1), privRef(yearKey, 'employeePay/' + assignedId).set(pay)]);
   }
 
   return { ok: true, id: assignedId };
@@ -387,7 +426,7 @@ exports.deleteEmployee = functions.https.onCall(async (data, context) => {
   if (next.length === employees.length) {
     throw new functions.https.HttpsError('not-found', 'Employee not found.');
   }
-  await empRef.set(next);
+  await Promise.all([empRef.set(next), privRef(yearKey, 'employeePay/' + id).remove()]);
   return { ok: true };
 });
 
@@ -421,8 +460,7 @@ exports.runPayroll = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'No payroll lines to post.');
   }
 
-  const runsRef = yearRef(yearKey, 'payrollRuns');
-  const idRef = yearRef(yearKey, 'nextPrId');
+  const { runsRef, idRef } = await runsRefs(yearKey);
 
   const [runsSnap, idSnap] = await Promise.all([runsRef.once('value'), idRef.once('value')]);
   const runs = Array.isArray(runsSnap.val()) ? runsSnap.val() : [];
@@ -469,7 +507,7 @@ exports.deletePayrollRunLine = functions.https.onCall(async (data, context) => {
   const runId = data.runId;
   const empId = data.empId;
 
-  const runsRef = yearRef(yearKey, 'payrollRuns');
+  const { runsRef } = await runsRefs(yearKey);
   const snap = await runsRef.once('value');
   const runs = Array.isArray(snap.val()) ? snap.val() : [];
   const runIdx = runs.findIndex(r => r.id === runId);
@@ -510,7 +548,7 @@ exports.editPayrollRunLine = functions.https.onCall(async (data, context) => {
   const empId = data.empId;
   const updatedLine = data.updatedLine || {};
 
-  const runsRef = yearRef(yearKey, 'payrollRuns');
+  const { runsRef } = await runsRefs(yearKey);
   const snap = await runsRef.once('value');
   const runs = Array.isArray(snap.val()) ? snap.val() : [];
   const runIdx = runs.findIndex(r => r.id === runId);
@@ -534,4 +572,105 @@ exports.editPayrollRunLine = functions.https.onCall(async (data, context) => {
 
   await runsRef.set(runs);
   return { ok: true };
+});
+
+/**
+ * ── securePayrollData ── (Admin only)
+ * One-off move for a year: takes pay details out of the shared staff list and
+ * moves payroll runs into the private area. Safe to run more than once — a
+ * second run finds nothing left to move. Nothing is deleted from the shared
+ * node until the private copy has been written.
+ */
+exports.securePayrollData = functions.https.onCall(async (data, context) => {
+  requireCallerRole(context, 'Admin');
+  const yearKey = cleanYearKey(data.yearKey);
+
+  const [empSnap, runsSnap, prIdSnap, privSnap] = await Promise.all([
+    yearRef(yearKey, 'employees').once('value'),
+    yearRef(yearKey, 'payrollRuns').once('value'),
+    yearRef(yearKey, 'nextPrId').once('value'),
+    privRef(yearKey).once('value'),
+  ]);
+  const employees = Array.isArray(empSnap.val()) ? empSnap.val() : Object.values(empSnap.val() || {});
+  const priv = privSnap.val() || {};
+  const existingPay = priv.employeePay || {};
+
+  // 1. Write the private copy first
+  const privUpdate = {};
+  let movedPay = 0;
+  const publicEmployees = employees.map(e => {
+    if (!e) return e;
+    const { pub, pay } = splitEmployee(e);
+    if (Object.keys(pay).length && e.id) {
+      privUpdate['employeePay/' + e.id] = { ...(existingPay[e.id] || {}), ...pay };
+      movedPay++;
+    }
+    return pub;
+  });
+  let movedRuns = 0;
+  if (!priv.migrated) {
+    const publicRuns = Array.isArray(runsSnap.val()) ? runsSnap.val() : Object.values(runsSnap.val() || {});
+    const privRuns = Array.isArray(priv.payrollRuns) ? priv.payrollRuns : Object.values(priv.payrollRuns || {});
+    const ids = new Set(privRuns.map(r => r && r.id));
+    const merged = privRuns.concat(publicRuns.filter(r => r && !ids.has(r.id)));
+    movedRuns = merged.length - privRuns.length;
+    privUpdate.payrollRuns = merged.length ? merged : null;
+    const pubNext = typeof prIdSnap.val() === 'number' ? prIdSnap.val() : 1;
+    const privNext = typeof priv.nextPrId === 'number' ? priv.nextPrId : 1;
+    const maxId = merged.reduce((m, r) => Math.max(m, Number(r && r.id) || 0), 0);
+    privUpdate.nextPrId = Math.max(pubNext, privNext, maxId + 1);
+  }
+  privUpdate.migrated = true;
+  privUpdate.migratedAt = new Date().toISOString();
+  privUpdate.migratedBy = context.auth.uid;
+  await privRef(yearKey).update(privUpdate);
+
+  // 2. Then remove pay details and runs from the shared node
+  await db.ref(`nazareth_academy/${yearKey}`).update({
+    employees: publicEmployees,
+    payrollRuns: null,
+    nextPrId: null,
+  });
+  return { ok: true, movedPay, movedRuns };
+});
+
+/**
+ * ── startYearPayroll ── (Admin only)
+ * Called when a new academic year is started: copies the staff list, the
+ * employee id counter and everyone's pay details from the old year, and
+ * starts the new year's payroll runs empty.
+ */
+exports.startYearPayroll = functions.https.onCall(async (data, context) => {
+  requireCallerRole(context, 'Admin');
+  const fromYear = cleanYearKey(data.fromYear);
+  const toYear = cleanYearKey(data.toYear);
+  if (fromYear === toYear) {
+    throw new functions.https.HttpsError('invalid-argument', 'The new year must be different from the old one.');
+  }
+  const [empSnap, idSnap, privSnap] = await Promise.all([
+    yearRef(fromYear, 'employees').once('value'),
+    yearRef(fromYear, 'nextEmpId').once('value'),
+    privRef(fromYear).once('value'),
+  ]);
+  const employees = Array.isArray(empSnap.val()) ? empSnap.val() : Object.values(empSnap.val() || {});
+  const oldPay = (privSnap.val() || {}).employeePay || {};
+  const pay = {};
+  const publicEmployees = employees.map(e => {
+    if (!e) return e;
+    const split = splitEmployee(e); // in case the old year was never secured
+    if (e.id) pay[e.id] = { ...split.pay, ...(oldPay[e.id] || {}) };
+    return split.pub;
+  });
+  await db.ref(`nazareth_academy/${toYear}`).update({
+    employees: publicEmployees.length ? publicEmployees : null,
+    nextEmpId: typeof idSnap.val() === 'number' ? idSnap.val() : 1,
+  });
+  await privRef(toYear).set({
+    employeePay: Object.keys(pay).length ? pay : null,
+    nextPrId: 1,
+    migrated: true,
+    migratedAt: new Date().toISOString(),
+    migratedBy: context.auth.uid,
+  });
+  return { ok: true, employees: publicEmployees.length };
 });
