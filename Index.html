@@ -12719,6 +12719,7 @@ function bumpIdCounters() {
 // a time on this device; anything changed meanwhile goes out in a single follow-up save.
 let _saveInFlight = null, _saveAgain = false, _saveAgainBypass = false, _saveNext = null;
 function saveDb(bypassLock) {
+  try { clearTimeout(window._attStripT); window._attStripT = setTimeout(() => { try { renderAttendanceAlertStrip(); } catch (e) {} }, 150); } catch (e) {}
   if (_saveInFlight) {
     _saveAgain = true;
     _saveAgainBypass = _saveAgainBypass || !!bypassLock;
@@ -15036,6 +15037,7 @@ const MODULE_DEFS = {
       { icon:'📝', label:'Assessment Categories', action:'openGradeCatsModal', adminOnly:true },
       { icon:'🗒️', label:'Report Card Traits & Remarks', action:'openRcTraitsSetup', adminOnly:true },
       { icon:'🏆', label:'Best Teacher of the Term', action:'openBestTeacherSetup', adminOnly:true },
+      { icon:'⏰', label:'Attendance Alerts & Clock-in Rules', action:'openAttendanceRulesSetup', adminOnly:true },
       { icon:'🏠', label:'Section/House Setup', action:'openHouseSetupModal', adminOnly:true },
       { icon:'✅', label:'Approval Workflow',  action:'openApprovalWorkflowModal', adminOnly:true },
       { icon:'🔒', label: () => isYearLocked() ? '🔓 Unlock Academic Year' : '🔒 Lock Academic Year', action:'toggleYearLock', adminOnly:true },
@@ -15279,7 +15281,7 @@ function navigate(page, _isBack) {
     toast('✏️ ' + geDraftCount() + ' unsaved mark(s) kept as a draft on this device — go back to Grade Entry and click Save grades', 'error');
   }
   document.getElementById('topbar-title').textContent = pageTitles[page];
-  setTimeout(() => { try { presenceUpdate(); presenceRender(); } catch (e) {} }, 0);
+  setTimeout(() => { try { presenceUpdate(); presenceRender(); } catch (e) {} try { renderAttendanceAlertStrip(); } catch (e) {} }, 0);
   // ── History management ──
   if (!_isBack && window._currentPage && window._currentPage !== page) {
     // Push the page we're leaving onto the stack
@@ -35682,6 +35684,7 @@ function renderStaffBirthdayBannerHtml() {
 
 function getUpcomingNotifications() {
   const items = [];
+  try { attendanceAlertNotifications().forEach(n => items.push(n)); } catch (e) { console.warn('attendance alerts', e); }
   const weeklyTop = getWeeklyTopUserNotification();
   if (weeklyTop) items.push(weeklyTop);
   getSkillSubmissionNotifications().forEach(n => items.push(n));
@@ -35726,6 +35729,7 @@ function whenLabel(daysUntil) {
 }
 
 function renderNotifBell() {
+  try { renderAttendanceAlertStrip(); } catch (e) {}
   const bellBtn = document.getElementById('notif-bell-btn');
   const badge = document.getElementById('notif-badge');
   const panel = document.getElementById('notif-panel');
@@ -35745,7 +35749,7 @@ function renderNotifBell() {
 
   panel.innerHTML = `
     <div class="notif-panel-header">
-      <span>🔔 Upcoming Events</span>
+      <span>🔔 Notifications</span>
       <span style="font-size:10px;color:var(--muted);font-weight:400">Next 30 days</span>
     </div>
     ${items.length === 0
@@ -35797,7 +35801,8 @@ function checkUrgentNotifToast() {
     } catch(e) {}
     if (!seen) { toast('🏆 ' + topN.plainTitle); return; }
   }
-  const items = getUpcomingNotifications().filter(i => i.urgent && !i.weeklyTop);
+  try { checkAttendanceAlertToast(); } catch (e) {}
+  const items = getUpcomingNotifications().filter(i => i.urgent && !i.weeklyTop && !i.attAlert);
   if (items.length === 0) return;
   const key = 'nazareth_notif_toast_' + today();
   try {
@@ -37788,8 +37793,274 @@ function reasonLabelStaffClock(reason) {
   return map[reason] || reason || 'Blocked';
 }
 
+// ══════════════ ATTENDANCE RULES: overdue alerts + staff clock-in catch-up ══════════════
+// Settings → Attendance Alerts & Clock-in Rules (db.attendanceRules).
+//  • A class register (student attendance) not taken, or a staff clock-in not done, more than
+//    N hours (default 18) after the start of a school day raises an alert in the 🔔 bell for the
+//    person responsible, every Admin, and every user/role the Admin adds.
+//  • Teachers may fill in a missed clock-in for the previous school day(s) (with the real
+//    arrival time) but can never change a clock-in that's already entered. Only the roles/users
+//    allowed here can correct entered clock-ins.
+const ATT_RULES_DEFAULT = {
+  studentAlert: true, staffAlert: true, hours: 18,
+  recipientUsers: [], recipientRoles: [],
+  allowBackfill: true, backfillDays: 1,
+  editRoles: ['Admin', 'Headteacher', 'Bursar'], editUsers: []
+};
+function attRules() {
+  const r = (db.attendanceRules && typeof db.attendanceRules === 'object') ? db.attendanceRules : {};
+  const o = Object.assign({}, ATT_RULES_DEFAULT, r);
+  ['recipientUsers', 'recipientRoles', 'editRoles', 'editUsers'].forEach(k => { if (!Array.isArray(o[k])) o[k] = ATT_RULES_DEFAULT[k].slice(); });
+  o.hours = Math.max(1, Number(o.hours) || 18);
+  o.backfillDays = Math.max(0, Math.min(10, Number(o.backfillDays) || 0));
+  return o;
+}
+function _meU() { return String((currentUser && currentUser.username) || '').toLowerCase(); }
+function canCorrectClockIns() {
+  if (!currentUser) return false;
+  const r = attRules();
+  return r.editRoles.includes(currentUser.role) || r.editUsers.some(u => String(u).toLowerCase() === _meU());
+}
+function isAttAlertRecipient() {
+  if (!currentUser) return false;
+  if (currentUser.role === 'Admin') return true;
+  const r = attRules();
+  return r.recipientRoles.includes(currentUser.role) || r.recipientUsers.some(u => String(u).toLowerCase() === _meU());
+}
+function _inSomeTerm(d) {
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const ts = Object.values(terms).filter(t => t && t.start && t.end);
+  return !ts.length || ts.some(t => d >= t.start && d <= t.end);
+}
+/** Every school day since the first term began whose deadline (start of day + N hours) has passed.
+ *  There's no cut-off: a missed register or clock-in keeps reminding until it's done. */
+function _overdueDays() {
+  const r = attRules(), now = new Date(), out = [];
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const starts = Object.values(terms).map(t => t && t.start).filter(Boolean).sort();
+  const first = starts[0] ? new Date(starts[0] + 'T00:00:00') : new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+  const span = Math.min(400, Math.ceil((now - first) / 86400000));
+  for (let i = 0; i <= span; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const ds = _isoDay(d);
+    const deadline = new Date(d.getTime() + r.hours * 3600 * 1000);
+    if (now <= deadline) continue;
+    if (!isSchoolDay(ds) || !_inSomeTerm(ds)) continue;
+    out.push({ date: ds, hoursLate: Math.floor((now - deadline) / 3600000) + r.hours });
+  }
+  return out;
+}
+function _classTeacherUsers(cls) { return (db.users || []).filter(u => u && u.class === cls && u.username).map(u => String(u.username).toLowerCase()); }
+/** All overdue items: [{ kind:'student'|'staff', cls|empId, name, date, hoursLate, responsible:[usernames] }] */
+function attendanceOverdueItems() {
+  const r = attRules(), days = _overdueDays(), items = [];
+  if (!days.length) return items;
+  if (r.studentAlert) {
+    const classes = [...new Set(enrolledAdmissions().map(s => s.cls).filter(Boolean))];
+    const allKeys = Object.keys(db.attendance || {});
+    classes.forEach(cls => {
+      const prefix = cls.replace(/\s/g, '_') + '|';
+      // start from the class's first register ever taken (days before the school used the register aren't flagged)
+      const firstTaken = allKeys.filter(k => k.startsWith(prefix)).map(k => k.split('|')[1]).sort()[0] || '';
+      days.forEach(d => {
+        if (firstTaken && d.date < firstTaken) return;
+        const rec = (db.attendance || {})[prefix + d.date];
+        if (rec && Object.keys(rec).length) return; // register taken
+        items.push({ kind: 'student', cls, name: cls, date: d.date, hoursLate: d.hoursLate, responsible: _classTeacherUsers(cls) });
+      });
+    });
+  }
+  if (r.staffAlert) {
+    const sa = db.staffAttendance || {}, saDates = Object.keys(sa).sort();
+    (db.employees || []).filter(e => e && e.status === 'Active').forEach(e => {
+      const joined = e.hrDateJoined || e.hireDate || e.dateJoined || '';
+      const firstIn = saDates.find(dt => sa[dt] && sa[dt][e.id]) || '';
+      days.forEach(d => {
+        if (joined && d.date < joined) return;
+        if (firstIn && d.date < firstIn) return;
+        const rec = ((db.staffAttendance || {})[d.date] || {})[e.id];
+        if (rec && (rec.in || rec.status)) return; // clocked in, on leave/permission, or marked by admin
+        items.push({ kind: 'staff', empId: e.id, name: e.name, date: d.date, hoursLate: d.hoursLate, responsible: e.username ? [String(e.username).toLowerCase()] : [] });
+      });
+    });
+  }
+  return items;
+}
+/** The overdue items the signed-in user should be told about. */
+function myAttendanceAlerts() {
+  if (!currentUser) return [];
+  const me = _meU(), boss = isAttAlertRecipient();
+  return attendanceOverdueItems().filter(it => boss || it.responsible.includes(me));
+}
+function attendanceAlertNotifications() {
+  const mine = myAttendanceAlerts(), me = _meU();
+  return mine.map(it => {
+    const own = it.responsible.includes(me);
+    const dl = new Date(it.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+    return {
+      icon: it.kind === 'student' ? '📋' : '🕘',
+      title: it.kind === 'student'
+        ? (own ? 'Take the register for ' + esc(it.name) : esc(it.name) + ' register not taken')
+        : (own ? 'You haven\'t clocked in' : esc(it.name) + ' hasn\'t clocked in'),
+      plainTitle: it.kind === 'student' ? it.name + ' attendance not taken (' + dl + ')' : it.name + ' clock-in missing (' + dl + ')',
+      whenText: dl + ' · overdue ' + it.hoursLate + 'h' + (it.kind === 'student' && !it.responsible.length ? ' · no class teacher linked' : ''),
+      date: it.date, daysUntil: -1, urgent: true, attAlert: true,
+      page: it.kind === 'student' ? 'attendance' : 'staffattendance'
+    };
+  });
+}
+function renderAttendanceAlertStrip() {
+  let el = document.getElementById('att-alert-strip');
+  if (!el) {
+    const content = document.querySelector('.content'); if (!content) return;
+    el = document.createElement('div'); el.id = 'att-alert-strip';
+    content.insertBefore(el, content.firstChild);
+  }
+  const n = currentUser ? myAttendanceAlerts() : [];
+  if (!n.length) { el.innerHTML = ''; el.style.display = 'none'; return; }
+  const me = _meU();
+  const own = n.filter(x => x.responsible.includes(me));
+  const dl = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+  const ownStu = own.filter(x => x.kind === 'student'), ownStf = own.filter(x => x.kind === 'staff');
+  const others = n.filter(x => !x.responsible.includes(me));
+  const parts = [];
+  if (ownStu.length) parts.push(`<b>Take the register</b> for ${[...new Set(ownStu.map(x => x.name))].map(esc).join(', ')} — ${ownStu.map(x => dl(x.date)).slice(0, 4).join(', ')}${ownStu.length > 4 ? ' +' + (ownStu.length - 4) + ' more' : ''}
+    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="navigate('attendance')">Open register</button>`);
+  if (ownStf.length) parts.push(`<b>Clock-in missing</b> — ${ownStf.map(x => dl(x.date)).slice(0, 4).join(', ')}${ownStf.length > 4 ? ' +' + (ownStf.length - 4) + ' more' : ''}
+    <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="navigate('staffattendance')">Open clock-in</button>`);
+  if (others.length) {
+    const stu = others.filter(x => x.kind === 'student'), stf = others.filter(x => x.kind === 'staff');
+    parts.push(`${stu.length ? `<b>${stu.length}</b> class register${stu.length > 1 ? 's' : ''} not taken (${[...new Set(stu.map(x => x.name))].slice(0, 5).map(esc).join(', ')}${new Set(stu.map(x => x.name)).size > 5 ? '…' : ''})` : ''}${stu.length && stf.length ? ' · ' : ''}${stf.length ? `<b>${stf.length}</b> staff clock-in${stf.length > 1 ? 's' : ''} missing (${[...new Set(stf.map(x => x.name))].slice(0, 5).map(esc).join(', ')}${new Set(stf.map(x => x.name)).size > 5 ? '…' : ''})` : ''}
+      <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="toggleNotifPanel()">See all</button>`);
+  }
+  el.style.display = '';
+  el.innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--red);color:#fff;font-size:12.5px;line-height:1.7">
+    <span style="font-size:18px">⏰</span>
+    <div style="flex:1">${parts.map(p => `<div>${p}</div>`).join('')}
+      <div style="font-size:10.5px;opacity:.85">Overdue more than ${attRules().hours} hours · this reminder stays until it's done</div></div>
+  </div>`;
+}
+function checkAttendanceAlertToast() {
+  try { renderAttendanceAlertStrip(); } catch (e) {}
+  const n = myAttendanceAlerts();
+  if (!n.length) return;
+  // Reminds at every check (each login and every 5 minutes) until it's done — at most once per 30 minutes
+  const key = 'nazareth_att_alert_last_' + _meU();
+  try { const last = Number(localStorage.getItem(key) || 0); if (Date.now() - last < 30 * 60 * 1000) return; localStorage.setItem(key, String(Date.now())); } catch (e) {}
+  const me = _meU(), own = n.filter(x => x.responsible.includes(me));
+  const stu = n.filter(x => x.kind === 'student').length, stf = n.filter(x => x.kind === 'staff').length;
+  toast('⚠ Attendance overdue (more than ' + attRules().hours + 'h): ' +
+    (own.length ? own.length + ' of yours · ' : '') + (stu ? stu + ' class register' + (stu > 1 ? 's' : '') : '') + (stu && stf ? ' · ' : '') + (stf ? stf + ' staff clock-in' + (stf > 1 ? 's' : '') : '') +
+    ' — see 🔔', 'error');
+}
+
+/** Dates a teacher may fill in a missed clock-in for: the previous N school days. */
+function backfillDatesAllowed() {
+  const r = attRules(); if (!r.allowBackfill || !r.backfillDays) return [];
+  const out = []; const d = new Date(); let guard = 0;
+  while (out.length < r.backfillDays && guard++ < 40) {
+    d.setDate(d.getDate() - 1);
+    const ds = _isoDay(d);
+    if (isSchoolDay(ds)) out.push(ds);
+  }
+  return out;
+}
+/** Teacher fills in a missed clock-in for an allowed past day, with the real times. */
+function staffBackfillClockIn(empId, dateStr) {
+  const myEmp = getMyEmployeeRecord();
+  if (!myEmp || myEmp.id !== empId) { toast('⛔ You can only fill in your own clock-in'); return; }
+  if (!backfillDatesAllowed().includes(dateStr)) { toast('⛔ Missed clock-ins can only be filled in for the previous school day' + (attRules().backfillDays > 1 ? 's' : ''), 'error'); return; }
+  const ex = ((db.staffAttendance || {})[dateStr] || {})[empId] || {};
+  if (ex.in || ex.status) { toast('🔒 This day is already recorded and can\'t be changed. Ask an Admin if it\'s wrong.', 'error'); return; }
+  const tin = prompt('What time did you arrive on ' + dateStr + '? (HH:MM, 24-hour)', '07:00');
+  if (tin === null) return;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(tin.trim())) { toast('⚠ Enter a valid time as HH:MM (e.g. 07:15)'); return; }
+  const tout = prompt('What time did you leave? (HH:MM — leave blank if you don\'t remember)', '');
+  if (tout === null) return;
+  if (tout.trim() && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(tout.trim()) || tout.trim() <= tin.trim())) { toast('⚠ Leaving time must be a valid HH:MM after the arrival time'); return; }
+  if (!confirm('Save clock-in ' + tin.trim() + (tout.trim() ? ' / clock-out ' + tout.trim() : '') + ' for ' + dateStr + '?\n\nOnce saved it can\'t be changed by you.')) return;
+  if (!db.staffAttendance) db.staffAttendance = {};
+  if (!db.staffAttendance[dateStr]) db.staffAttendance[dateStr] = {};
+  db.staffAttendance[dateStr][empId] = {
+    in: tin.trim(), out: tout.trim() || null,
+    status: tin.trim() > STAFF_ATTENDANCE_LATE_AFTER ? 'Late' : 'Present',
+    backfilled: true, enteredAt: new Date().toISOString(), enteredBy: currentUser ? currentUser.username : ''
+  };
+  saveDb();
+  renderStaffAttendance();
+  toast('✅ Missed clock-in recorded for ' + dateStr + ' (marked as filled in later)');
+}
+
+// ── Settings window ──
+function openAttendanceRulesSetup() {
+  if (!currentUser || currentUser.role !== 'Admin') { toast('⛔ Only Admin can change attendance rules'); return; }
+  const r = attRules();
+  let ov = document.getElementById('att-rules-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'att-rules-modal'; document.body.appendChild(ov); }
+  const roles = (typeof ACL_ROLES !== 'undefined' ? ACL_ROLES : ['Bursar', 'Secretary', 'Headteacher', 'Teacher', 'Class Teacher']).filter(x => x !== 'Admin');
+  const users = (db.users || []).filter(u => u && u.username && u.role !== 'Admin');
+  const chips = (name, list, vals, labelFn) => list.map(v => { const val = typeof v === 'string' ? v : v.username;
+    return `<label style="display:inline-flex;align-items:center;gap:5px;margin:2px 10px 2px 0;font-size:12.5px;font-weight:400;cursor:pointer">
+      <input type="checkbox" name="${name}" value="${esc(val)}" ${vals.map(x => String(x).toLowerCase()).includes(String(val).toLowerCase()) ? 'checked' : ''}> ${labelFn ? labelFn(v) : esc(val)}</label>`; }).join('') || '<span style="font-size:12px;color:var(--muted)">None</span>';
+  const ulabel = u => esc(u.username) + ' <span style="font-size:10.5px;color:var(--muted)">' + esc(u.role || '') + '</span>';
+  const box = 'border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px;background:var(--cream2)';
+  ov.innerHTML = `<div class="modal" style="width:min(640px,96vw);max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">⏰ Attendance Alerts & Clock-in Rules</span><button class="modal-close" onclick="closeModal('att-rules-modal')">✕</button></div>
+    <div style="overflow:auto;padding:14px 20px">
+      <div style="${box}">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:6px">🔔 Overdue alerts</div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500"><input type="checkbox" id="ar-stu" ${r.studentAlert ? 'checked' : ''}> Alert when a class register (student attendance) isn't taken</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500;margin-top:4px"><input type="checkbox" id="ar-stf" ${r.staffAlert ? 'checked' : ''}> Alert when a staff member hasn't clocked in</label>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+          <div class="form-group"><label>Overdue after (hours from the start of the school day)</label><input type="number" id="ar-hours" min="1" max="72" value="${r.hours}" style="width:90px"></div>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)">Reminders stay — on every page and in the 🔔 — until the register is taken or the clock-in is done. Every school day since the term began is checked.</div>
+        <div style="font-size:11.5px;color:var(--muted);margin:4px 0 8px">Who is told: the <b>person responsible</b> (the class teacher linked to the class, or the staff member themselves), <b>every Admin</b>, and everyone ticked below. Only school days (no weekends, holidays, breaks or vacation) are checked.</div>
+        <div style="font-size:12px;font-weight:600;color:var(--navy)">Also notify these roles</div>
+        <div>${chips('ar-rr', roles, r.recipientRoles)}</div>
+        <div style="font-size:12px;font-weight:600;color:var(--navy);margin-top:6px">Also notify these users</div>
+        <div style="max-height:130px;overflow:auto">${chips('ar-ru', users, r.recipientUsers, ulabel)}</div>
+      </div>
+      <div style="${box}">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:6px">🕘 Staff clock-in</div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500"><input type="checkbox" id="ar-bf" ${r.allowBackfill ? 'checked' : ''}> Teachers may fill in a missed clock-in for a previous school day</label>
+        <div class="form-group" style="margin-top:6px"><label>How many school days back</label><input type="number" id="ar-bfd" min="1" max="10" value="${r.backfillDays || 1}" style="width:90px"></div>
+        <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">They enter the time they actually arrived (and left). It's marked "filled in later". A clock-in that's already entered can <b>never</b> be changed by teachers.</div>
+        <div style="font-size:12px;font-weight:600;color:var(--navy)">Who can correct entered clock-ins (edit times, mark absent, clear)</div>
+        <div>${chips('ar-er', ['Admin'].concat(roles), r.editRoles)}</div>
+        <div style="font-size:12px;font-weight:600;color:var(--navy);margin-top:6px">…and these users</div>
+        <div style="max-height:130px;overflow:auto">${chips('ar-eu', users, r.editUsers, ulabel)}</div>
+      </div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('att-rules-modal')">Cancel</button><button class="btn btn-primary" onclick="saveAttendanceRules()">💾 Save</button></div>
+  </div>`;
+  ov.classList.add('open');
+}
+function saveAttendanceRules() {
+  if (!currentUser || currentUser.role !== 'Admin') return;
+  const ck = id => !!(document.getElementById(id) || {}).checked;
+  const num = id => Number((document.getElementById(id) || {}).value);
+  const pick = n => [...document.querySelectorAll('#att-rules-modal input[name="' + n + '"]:checked')].map(c => c.value);
+  const editRoles = pick('ar-er');
+  if (!editRoles.includes('Admin')) editRoles.unshift('Admin'); // Admin can always correct
+  db.attendanceRules = {
+    studentAlert: ck('ar-stu'), staffAlert: ck('ar-stf'),
+    hours: Math.max(1, num('ar-hours') || 18),
+    recipientRoles: pick('ar-rr'), recipientUsers: pick('ar-ru'),
+    allowBackfill: ck('ar-bf'), backfillDays: Math.max(1, Math.min(10, num('ar-bfd') || 1)),
+    editRoles, editUsers: pick('ar-eu')
+  };
+  saveDb();
+  closeModal('att-rules-modal');
+  try { renderNotifBell(); } catch (e) {}
+  toast('✅ Attendance rules saved');
+}
+
 async function staffClockIn(empId, dateStr) {
   const date = dateStr || today();
+  if (date !== today()) { toast('⛔ Clock-in is for today only — use "Fill in missed clock-in" for a previous day', 'error'); return; }
+  const _ex0 = ((db.staffAttendance || {})[date] || {})[empId];
+  if (_ex0 && _ex0.in) { toast('🔒 Already clocked in at ' + _ex0.in + ' — a clock-in can\'t be changed', 'error'); return; }
   const nsd = getNonSchoolDayEvent(date);
   if (nsd) { toast(`🚫 No clock-in — ${CAL_CAT_LABELS[nsd.category]}: ${nsd.title}`, 'error'); return; }
 
@@ -37829,6 +38100,9 @@ async function staffClockIn(empId, dateStr) {
 
 async function staffClockOut(empId, dateStr) {
   const date = dateStr || today();
+  if (date !== today()) { toast('⛔ Clock-out is for today only', 'error'); return; }
+  const _ex0 = ((db.staffAttendance || {})[date] || {})[empId];
+  if (_ex0 && _ex0.out) { toast('🔒 Already clocked out at ' + _ex0.out + ' — it can\'t be changed', 'error'); return; }
   const net = await assertSchoolNetworkForStaffClock('Clock-out');
   if (!net.ok) {
     logStaffClockAttemptOutside(empId, 'out', net);
@@ -37911,7 +38185,7 @@ function renderStaffClockAttemptLogHtml() {
 // Admin/Bursar/Headteacher correction tools — for staff who forgot to clock
 // themselves in/out, or need marking absent for the day.
 function staffMarkAbsent(empId, dateStr) {
-  if (!requireRole('Admin', 'Bursar', 'Headteacher')) return;
+  if (!canCorrectClockIns()) { toast('⛔ You aren\'t allowed to change entered clock-ins — see Settings → Attendance Alerts & Clock-in Rules', 'error'); return; }
   const date = dateStr || today();
   if (!db.staffAttendance) db.staffAttendance = {};
   if (!db.staffAttendance[date]) db.staffAttendance[date] = {};
@@ -37921,7 +38195,7 @@ function staffMarkAbsent(empId, dateStr) {
 }
 
 function staffClearRecord(empId, dateStr) {
-  if (!requireRole('Admin', 'Bursar', 'Headteacher')) return;
+  if (!canCorrectClockIns()) { toast('⛔ You aren\'t allowed to change entered clock-ins — see Settings → Attendance Alerts & Clock-in Rules', 'error'); return; }
   const date = dateStr || today();
   if (db.staffAttendance && db.staffAttendance[date]) {
     delete db.staffAttendance[date][empId];
@@ -37931,7 +38205,7 @@ function staffClearRecord(empId, dateStr) {
 }
 
 function staffEditTime(empId, dateStr, field) {
-  if (!requireRole('Admin', 'Bursar', 'Headteacher')) return;
+  if (!canCorrectClockIns()) { toast('⛔ You aren\'t allowed to change entered clock-ins — see Settings → Attendance Alerts & Clock-in Rules', 'error'); return; }
   const date = dateStr || today();
   const current = ((db.staffAttendance || {})[date] || {})[empId] || {};
   const label = field === 'in' ? 'clock-in' : 'clock-out';
@@ -37974,12 +38248,14 @@ function renderStaffAttendance() {
     const mine = dayRecords[myEmp.id] || {};
     const isToday = _satDate === today();
     const nsd = getNonSchoolDayEvent(_satDate);
-    const canClockForDate = (isToday || canPickOwnDate) && !nsd;
+    const bfDates = backfillDatesAllowed();
+    const canClockForDate = isToday && !nsd;
+    const canBackfill = !isToday && bfDates.includes(_satDate) && !mine.in && !mine.status;
     selfCard = `
       <div class="card" style="margin-bottom:16px">
         <div class="card-header" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span class="card-title">🕘 My Attendance — ${esc(myEmp.name)}</span>
-          ${canPickOwnDate && !isBackOffice ? `<input type="date" value="${_satDate}" onchange="satDateChange(this.value)" style="margin-left:auto;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px">` : ''}
+          ${canPickOwnDate && !isBackOffice ? `<input type="date" value="${_satDate}" min="${bfDates.length ? bfDates[bfDates.length - 1] : today()}" max="${today()}" onchange="satDateChange(this.value)" style="margin-left:auto;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px">` : ''}
         </div>
         <div style="padding:16px 20px;display:flex;align-items:center;gap:24px;flex-wrap:wrap">
           <div class="sr-stat-card" style="min-width:110px"><div class="sr-stat-value">${mine.in || '—'}</div><div class="sr-stat-label">Clock In</div></div>
@@ -37992,7 +38268,13 @@ function renderStaffAttendance() {
               ${!mine.in ? `<button class="btn btn-gold" onclick="staffClockIn('${myEmp.id}','${_satDate}').then(function(){ renderStaffAttendance(); })">🕘 Clock In${!isToday ? ' — ' + esc(_satDate) : ''}</button>` : ''}
               ${mine.in && !mine.out ? `<button class="btn btn-outline" onclick="staffClockOut('${myEmp.id}','${_satDate}').then(function(){ renderStaffAttendance(); })">🚪 Clock Out</button>` : ''}
               ${mine.in && mine.out ? `<span style="font-size:12px;color:var(--green);font-weight:600">✔ Done for ${isToday ? 'today' : esc(_satDate)}</span>` : ''}
-            </div>` : `<div style="margin-left:auto;font-size:11px;color:var(--muted)">Viewing a past date — clock in/out only works for today</div>`}
+            </div>` : canBackfill
+              ? `<div style="margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+                  <button class="btn btn-gold" onclick="staffBackfillClockIn('${myEmp.id}','${_satDate}')">📝 Fill in missed clock-in — ${esc(_satDate)}</button>
+                  <span style="font-size:10.5px;color:var(--muted)">Enter the time you actually arrived. Once saved it can't be changed.</span></div>`
+              : (mine.in || mine.status) && !isToday
+                ? `<div style="margin-left:auto;font-size:11.5px;color:var(--muted)">🔒 Already recorded${mine.backfilled ? ' (filled in later)' : ''} — can't be changed. Ask an Admin if it's wrong.</div>`
+                : `<div style="margin-left:auto;font-size:11px;color:var(--muted)">${attRules().allowBackfill ? 'Missed clock-ins can only be filled in for the previous ' + (attRules().backfillDays > 1 ? attRules().backfillDays + ' school days' : 'school day') : 'Clock in/out only works for today'}</div>`}
         </div>
       </div>`;
   } else if (currentUser && !isBackOffice) {
@@ -38022,6 +38304,7 @@ function renderStaffAttendance() {
   const absentCount = staff.filter(e => (dayRecords[e.id]||{}).status === 'Absent').length;
   const notYetCount = staff.length - presentCount - lateCount - absentCount;
   const isToday = _satDate === today();
+  const canFix = canCorrectClockIns();
 
   el.innerHTML = `
     <div class="section-header">
@@ -38050,12 +38333,12 @@ function renderStaffAttendance() {
             <tr>
               <td>${esc(e.name)}</td>
               <td style="font-size:11px;color:var(--muted)">${esc(e.role || '—')}</td>
-              <td>${r.in || '—'} <a href="#" onclick="staffEditTime('${e.id}','${_satDate}','in'); return false;" style="font-size:10px;margin-left:4px">✏️</a></td>
-              <td>${r.out || '—'} <a href="#" onclick="staffEditTime('${e.id}','${_satDate}','out'); return false;" style="font-size:10px;margin-left:4px">✏️</a></td>
+              <td>${r.in || '—'}${canFix ? ` <a href="#" onclick="staffEditTime('${e.id}','${_satDate}','in'); return false;" style="font-size:10px;margin-left:4px">✏️</a>` : ''}${r.backfilled ? ' <span title="Filled in later by ' + esc(r.enteredBy || '') + '" style="font-size:10px;color:var(--amber)">📝</span>' : ''}</td>
+              <td>${r.out || '—'}${canFix ? ` <a href="#" onclick="staffEditTime('${e.id}','${_satDate}','out'); return false;" style="font-size:10px;margin-left:4px">✏️</a>` : ''}</td>
               <td style="color:${statusColor};font-weight:600">${r.status || '—'}</td>
               <td style="white-space:nowrap">
-                <button class="btn btn-sm btn-outline" onclick="staffMarkAbsent('${e.id}','${_satDate}')">Mark Absent</button>
-                ${r.status ? `<button class="btn btn-sm btn-outline" onclick="staffClearRecord('${e.id}','${_satDate}')" style="margin-left:4px">Clear</button>` : ''}
+                ${canFix ? `<button class="btn btn-sm btn-outline" onclick="staffMarkAbsent('${e.id}','${_satDate}')">Mark Absent</button>
+                ${r.status ? `<button class="btn btn-sm btn-outline" onclick="staffClearRecord('${e.id}','${_satDate}')" style="margin-left:4px">Clear</button>` : ''}` : '<span style="font-size:11px;color:var(--muted)">View only</span>'}
               </td>
             </tr>`;
           }).join('')}
