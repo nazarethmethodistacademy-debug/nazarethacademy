@@ -288,6 +288,51 @@
     background: linear-gradient(165deg, #2a5540 0%, #1a3a2a 100%);
   }
 
+  /* ── THEME: Christmas ── evergreen, berry red and gold */
+  html[data-theme="christmas"] {
+    --navy: #14402b; --navy2: #1d5a3c; --gold: #d4a62a; --gold2: #f3d36b;
+    --cream: #fbf7f1; --cream2: #f1e8dc; --green: #1f7a45; --green-light: #e3f4e9;
+    --red: #b3202f; --red-light: #fbe7e8; --amber: #93650c; --amber-light: #fbf0d6;
+    --text: #1d221f; --muted: #66706a; --border: #e2d6c4; --white: #ffffff;
+    --shadow: 0 2px 12px rgba(20,64,43,0.08), 0 8px 28px rgba(179,32,47,0.06);
+    --shadow-lg: 0 10px 36px rgba(20,64,43,0.16);
+    --shadow-gold: 0 4px 20px rgba(212,166,42,0.3);
+    --surface: #ffffff;
+    --surface-elevated: linear-gradient(165deg, #ffffff 0%, #fdf9f3 55%, #f7efe3 100%);
+  }
+  html[data-theme="christmas"] body {
+    background:
+      radial-gradient(900px 480px at 0% -8%, rgba(179,32,47,0.10), transparent 55%),
+      radial-gradient(760px 440px at 100% 0%, rgba(31,122,69,0.12), transparent 52%),
+      radial-gradient(520px 300px at 70% 100%, rgba(212,166,42,0.10), transparent 55%),
+      linear-gradient(170deg, #f8f3ea 0%, #fbf7f1 45%, #f3ece0 100%);
+  }
+  html[data-theme="christmas"] .sidebar {
+    background:
+      radial-gradient(circle at 20% 12%, rgba(255,255,255,0.07) 0 2px, transparent 3px) 0 0/46px 46px,
+      radial-gradient(circle at 70% 60%, rgba(255,255,255,0.05) 0 1.5px, transparent 2.5px) 0 0/38px 38px,
+      linear-gradient(175deg, #0b2a1b 0%, #14402b 45%, #1d5a3c 78%, #6d1420 100%);
+  }
+  html[data-theme="christmas"] .btn-primary { background: linear-gradient(165deg, #c62a3a 0%, #b3202f 55%, #8a1622 100%); color: #fff; }
+  html[data-theme="christmas"] thead tr { background: linear-gradient(165deg, #1d5a3c 0%, #14402b 100%); }
+  html[data-theme="christmas"] .kpi-card { border-top: 3px solid var(--red); }
+  html[data-theme="christmas"] .kpi-card:nth-child(even) { border-top-color: var(--green); }
+
+  /* ── Christmas decorations (any theme): snow, fairy lights, festive greeting ── */
+  #xmas-snow { position: fixed; inset: 0; pointer-events: none; z-index: 900; }
+  #xmas-lights { position: absolute; left: 0; right: 0; bottom: -20px; height: 26px; pointer-events: none; z-index: 5; overflow: hidden; }
+
+  #xmas-lights svg { width: 100%; height: 26px; display: block; }
+  #xmas-lights .bulb { animation: xmasTwinkle 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  #xmas-lights .bulb:nth-of-type(3n)   { animation-delay: .45s; }
+  #xmas-lights .bulb:nth-of-type(3n+1) { animation-delay: .9s; }
+  @keyframes xmasTwinkle { 0%,100% { opacity: 1; filter: drop-shadow(0 0 3px currentColor); } 50% { opacity: .35; filter: none; } }
+  .xmas-chip { align-self: flex-start; width: fit-content; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 12px; border-radius: 999px;
+    background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); color: #fff; font-size: 12px; font-weight: 600; backdrop-filter: blur(2px); }
+  .xmas-hero-deco { position: absolute; right: 18px; bottom: 10px; font-size: 34px; line-height: 1; pointer-events: none; filter: drop-shadow(0 2px 6px rgba(0,0,0,.3)); }
+  @media (prefers-reduced-motion: reduce) { #xmas-lights .bulb { animation: none; } }
+  @media print { #xmas-snow, #xmas-lights, .xmas-chip, .xmas-hero-deco { display: none !important; } }
+
   /* ── THEME: Royal ── */
   html[data-theme="royal"] {
     --navy: #2a1a4a; --navy2: #3d2a68; --gold: #d4af37; --gold2: #f0d78a;
@@ -5754,6 +5799,35 @@
   }
 
 </style>
+<style>
+  /* ── Terminal report card table: always fits the card, wraps text, single borders ──
+     (the phone-screen table rules also match an A4 print page, which made the table
+     overflow, stop wrapping and pin the subject column with a shadow) */
+  .kg-rc-card .table-scroll, .kg-rc-card .h-scroll { overflow: visible !important; box-shadow: none !important; margin: 0 !important; padding: 0 !important; }
+  .kg-rc-card + .h-scroll-hint, .kg-rc-card .h-scroll-hint { display: none !important; }
+  .kg-rc-card table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; border-collapse: collapse !important; border-spacing: 0 !important; border-radius: 0 !important; overflow: visible !important; }
+  .kg-rc-card .table-scroll, .kg-rc-card .h-scroll { border-radius: 0 !important; background: transparent !important; border: 0 !important; }
+  .kg-rc-card table tbody tr, .kg-rc-card table tbody td { background: #fff !important; }
+  .kg-rc-card table.kg-rc-fixed { table-layout: fixed !important; }
+  .kg-rc-card table th, .kg-rc-card table td {
+    white-space: normal !important; overflow-wrap: anywhere; word-break: normal; hyphens: auto;
+    position: static !important; box-shadow: none !important; left: auto !important;
+    border: 1px solid #333 !important; padding: 5px 4px !important; vertical-align: middle;
+  }
+  .kg-rc-card table th { letter-spacing: 0.2px !important; font-size: 9px !important; line-height: 1.25; }
+  .kg-rc-card table td { font-size: 11px !important; line-height: 1.3; }
+  .kg-rc-card table td.kg-rc-subject { padding-left: 7px !important; text-align: left !important; }
+  .kg-rc-card table td:last-child { text-align: left !important; font-size: 10.5px !important; padding-left: 5px !important; }
+  @media print {
+    .kg-rc-card { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; padding: 18px 22px !important; }
+    .kg-rc-card table th, .kg-rc-card table td { padding: 4px 3px !important; }
+  }
+  @keyframes clockPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+  /* On-screen alerts never appear on printouts */
+  @media print {
+    #att-alert-strip, #dash-data-security, #rc-remark-strip, #rc-remark-modal, #clock-remind-modal, #dash-pay-security, #toast, #toast-container, #stat-pay-modal, #att-alert-modal { display: none !important; }
+  }
+</style>
 </head>
 <body id="app-body">
 
@@ -6339,6 +6413,7 @@
       </div>
 
       <div id="dash-pay-security"></div>
+      <div id="dash-data-security"></div>
       <div id="dash-best-teacher"></div>
       <div id="dash-best-students"></div>
       <div id="dash-term-banner"></div>
@@ -7385,6 +7460,9 @@
       <div class="form-group" id="adm-fee-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="adm-fee-bankacct-sel"></select>
       </div>
+      <div class="form-group" id="adm-fee-cheque-wrap" style="display:none"><label>Cheque / Deposit Slip No.</label>
+        <input id="adm-fee-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
+      </div>
       <div class="form-group" id="adm-fee-term-wrap"><label>Admission Fee Term Paid</label>
         <select id="adm-fee-term"><option>Term 1</option><option>Term 2</option><option>Term 3</option></select>
       </div>
@@ -7442,6 +7520,9 @@
       <div class="form-group" id="pay-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="pay-bankacct-sel"></select>
       </div>
+      <div class="form-group" id="pay-cheque-wrap" style="display:none"><label>Cheque / Deposit Slip No.</label>
+        <input id="pay-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
+      </div>
       <div class="form-group"><label>Notes / Ref</label><input id="pay-notes" placeholder="Receipt number, remarks…"></div>
     </div>
     <div style="padding:10px 20px 0;display:flex;align-items:center;gap:8px;border-top:1px solid var(--border)">
@@ -7492,6 +7573,9 @@
       </div>
       <div class="form-group" id="edit-pay-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="edit-pay-bankacct-sel"></select>
+      </div>
+      <div class="form-group" id="edit-pay-cheque-wrap" style="display:none"><label>Cheque / Deposit Slip No.</label>
+        <input id="edit-pay-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
       </div>
       <div class="form-group full">
         <label>Notes (applies to all terms)</label>
@@ -7594,6 +7678,10 @@
           <label>Bank Account</label>
           <select id="tx-bankacct-sel"></select>
         </div>
+        <div class="form-group" id="tx-cheque-wrap" style="display:none">
+          <label>Cheque / Deposit Slip No.</label>
+          <input id="tx-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
+        </div>
         <div class="form-group">
           <label>Notes</label>
           <input id="tx-notes" placeholder="Remarks, reference…">
@@ -7647,6 +7735,9 @@
       </div>
       <div class="form-group" id="rev-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="rev-bankacct-sel"></select>
+      </div>
+      <div class="form-group" id="rev-cheque-wrap" style="display:none"><label>Cheque / Deposit Slip No.</label>
+        <input id="rev-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
       </div>
       <div class="form-group full"><label>Notes</label><input id="rev-notes"></div>
     </div>
@@ -7917,7 +8008,8 @@
       </div>
       <div class="form-group"><label>Date *</label><input type="date" id="bank-tx-date"></div>
       <div class="form-group full"><label>Description *</label><input id="bank-tx-desc" placeholder="e.g. Monthly account maintenance fee"></div>
-      <div class="form-group"><label>Reference No.</label><input id="bank-tx-ref" placeholder="e.g. cheque/transfer ref"></div>
+      <div class="form-group"><label>Cheque / Deposit Slip No.</label><input id="bank-tx-cheque" placeholder="e.g. 001234" autocomplete="off"></div>
+      <div class="form-group"><label>Other Reference</label><input id="bank-tx-ref" placeholder="e.g. transfer ref"></div>
       <div class="form-group"><label>Amount (GHS) *</label><input type="number" id="bank-tx-amount" min="0" step="0.01" placeholder="0.00"></div>
       <div class="form-group full"><label>Notes</label><input id="bank-tx-notes" placeholder="Optional remarks"></div>
     </div>
@@ -7941,10 +8033,16 @@
     <div style="padding:0 20px 4px;font-size:13px;font-weight:600;color:var(--navy)">🏦 Account: <span id="brs-account-label"></span></div>
     <div style="padding:8px 20px 0;display:flex;gap:8px;flex-wrap:wrap">
       <button type="button" class="btn btn-outline btn-sm" onclick="brsAutoSuggest()">⚡ Auto-suggest from cash book</button>
-      <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('brs-statement-tools').style.display=document.getElementById('brs-statement-tools').style.display==='none'?'block':'none'">📋 Paste bank statement</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('brs-statement-tools').style.display=document.getElementById('brs-statement-tools').style.display==='none'?'block':'none'">📄 Upload / 📋 Paste bank statement</button>
     </div>
     <div id="brs-statement-tools" style="display:none;padding:10px 20px 0">
-      <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Paste lines as <code>date, amount, description</code> (CSV) or <code>YYYY-MM-DD amount description</code>. Negative amounts = withdrawals.</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:10px 12px;border:1px dashed var(--gold);border-radius:8px;background:var(--cream)">
+        <button type="button" class="btn btn-sm btn-gold" onclick="document.getElementById('brs-statement-file').click()">📄 Upload bank statement (PDF, Excel or CSV)</button>
+        <input type="file" id="brs-statement-file" accept=".pdf,.csv,.xlsx,.xls,application/pdf" style="display:none" onchange="brsStatementFileChosen(this)">
+        <span id="brs-file-status" style="font-size:11.5px;color:var(--muted)">The statement's transactions are read and matched to the cash book. Nothing is uploaded anywhere — it's read on this computer.</span>
+      </div>
+      <div id="brs-file-preview" style="display:none;margin-bottom:8px"></div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Or paste lines as <code>date, amount, description</code> (CSV) or <code>YYYY-MM-DD amount description</code>. Negative amounts = withdrawals.</div>
       <textarea id="brs-statement-paste" rows="4" placeholder="2026-09-01, 1500.00, Fee collection&#10;2026-09-03, -230.00, Electricity&#10;2026-09-05 500 PTA donation" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:inherit;resize:vertical"></textarea>
       <div style="margin-top:6px">
         <button type="button" class="btn btn-sm btn-primary" onclick="brsRunStatementMatch()">🔗 Match to cash book</button>
@@ -8666,6 +8764,26 @@
         <div style="font-weight:700;color:var(--navy);font-size:13px">High Contrast</div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">Strong edges · accessibility</div>
       </button>
+      <button type="button" class="theme-option" data-theme="christmas" onclick="selectThemeOption('christmas')" style="text-align:left;padding:14px;border-radius:12px;border:2px solid var(--border);background:var(--white);cursor:pointer">
+        <div style="height:36px;border-radius:8px;margin-bottom:10px;background:linear-gradient(135deg,#0b2a1b 0%,#1d5a3c 45%,#b3202f 80%,#d4a62a 100%);position:relative;overflow:hidden">
+          <span style="position:absolute;right:8px;top:6px;font-size:18px">🎄</span><span style="position:absolute;left:10px;top:9px;font-size:12px;color:#fff;opacity:.85">❄ ✦ ❄</span></div>
+        <div style="font-weight:700;color:var(--navy);font-size:13px">Christmas 🎄</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:3px">Evergreen, berry red &amp; gold · festive</div>
+      </button>
+    </div>
+    <div style="margin:0 20px 16px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--cream)">
+      <div style="font-weight:700;color:var(--navy);font-size:13px;margin-bottom:6px">🎄 Christmas decorations</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px" id="xmas-mode-row">
+        <label style="display:flex;gap:5px;align-items:center;font-size:12.5px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--white);cursor:pointer"><input type="radio" name="xmas-mode" value="auto"> Automatic (1 Dec – 6 Jan)</label>
+        <label style="display:flex;gap:5px;align-items:center;font-size:12.5px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--white);cursor:pointer"><input type="radio" name="xmas-mode" value="on"> Always on</label>
+        <label style="display:flex;gap:5px;align-items:center;font-size:12.5px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--white);cursor:pointer"><input type="radio" name="xmas-mode" value="off"> Off</label>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px">
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="xmas-snow-ck"> ❄ Falling snow</label>
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="xmas-lights-ck"> 💡 Fairy lights along the top</label>
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="xmas-greet-ck"> 🎅 Festive greeting &amp; countdown on the dashboard</label>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">Saved on this device. Decorations never appear on printouts, and snow stops when the screen is in the background.</div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('theme-setup-modal')">Close</button>
@@ -9283,6 +9401,9 @@ function populateTermSelects() {
       <div class="form-group" id="edit-pay-bankacct-wrap" style="display:none"><label>Bank Account</label>
         <select id="edit-pay-bankacct-sel"></select>
       </div>
+      <div class="form-group" id="edit-pay-cheque-wrap" style="display:none"><label>Cheque / Deposit Slip No.</label>
+        <input id="edit-pay-cheque" placeholder="Cheque no. or bank deposit-slip no." autocomplete="off">
+      </div>
       <div class="form-group full">
         <label>Notes (applies to all terms)</label>
         <input id="edit-pay-notes" placeholder="Receipt number, method, remarks…">
@@ -9492,6 +9613,7 @@ const DB_SEED = {
   nextStatPayId: 1,
   nextBankId: 1,
   bankReconciliations: [], // [{id, date, statementBalance, systemBalance, difference, notes, reconciledBy, bankAccountId}]
+  bankCleared: {},          // cash-book row id ('exp-12', 'fee-TX-9', …) → date the bank presented / credited it
   // ── GENERAL LEDGER (double-entry) — auto-posted from every transaction type below,
   // plus manual journal entries for anything that doesn't fit an existing category ──
   journalEntries: [], // [{id, date, ref, narration, lines:[{account,debit,credit}], source, sourceId, postedBy}]
@@ -10346,9 +10468,11 @@ async function executeCloseYear() {
 
     if (fbDb) {
       // The shared data (everything except the server-only staff/payroll keys)…
-      const _cyUp = {};
-      Object.keys(newDb).forEach(k => { if (!FB_LOCKED_KEYS.includes(k)) _cyUp[k] = newDb[k] === undefined ? null : newDb[k]; });
-      await fbDb.ref('nazareth_academy/' + newYearKey).update(sanitizeUndefined(_cyUp));
+      // a new year starts with the same protected areas as this one
+      const _cyAreas = Object.assign({}, _areas);
+      const _cyUp = yearWriteUpdates(newYearKey, newDb, _cyAreas, []);
+      if (_cyAreas.finance || _cyAreas.hr || _cyAreas.logs) _cyUp['nazareth_academy/' + newYearKey + '/_dataAreas'] = Object.assign({}, _cyAreas, { at: new Date().toISOString(), by: currentUser ? currentUser.username : '' });
+      await fbDb.ref().update(_cyUp);
       // …then the staff list and pay details, copied by the server
       if (cfStartYearPayroll) {
         try {
@@ -10387,8 +10511,9 @@ async function executeCloseYear() {
         const data = snap.val();
         if (data && data.admissions) {
           db.admissions    = data.admissions    || [];
-          db.payments      = data.payments      || {};
-          db.carryForwards = data.carryForwards || {};
+          // payments / carry-forwards live in the finance area once the year is secured
+          if (data.payments) db.payments = data.payments;
+          if (data.carryForwards) db.carryForwards = data.carryForwards;
           // (other fields already in db from newDb)
         }
       });
@@ -10524,6 +10649,7 @@ function applyYearLockUI() {
 function _doSwitchYear(key, runCarryForward, scope) {
   // Detach old Firebase listener
   if (fbDb) fbDb.ref(FB_PATH).off();
+  try { detachAreaListeners(); _lastSharedRaw = null; } catch (e) {}
 
   setActiveYear(key, scope);
   // Update FB_PATH dynamically
@@ -10923,7 +11049,7 @@ function saveGeneralSettings() {
 
 // ── Theme Setup (Settings → Theme Setup) — per-device appearance ──
 const THEME_STORAGE_KEY = 'nazareth_ui_theme';
-const THEME_OPTIONS = ['classic', 'midnight', 'ocean', 'sunset', 'forest', 'royal', 'rose', 'aurora', 'highcontrast'];
+const THEME_OPTIONS = ['classic', 'midnight', 'ocean', 'sunset', 'forest', 'royal', 'rose', 'aurora', 'highcontrast', 'christmas'];
 window._themePending = null;
 
 function getSavedTheme() {
@@ -10965,6 +11091,7 @@ function openThemeSetupModal() {
     btn.style.borderColor = active ? 'var(--gold)' : 'var(--border)';
     btn.style.boxShadow = active ? '0 0 0 2px rgba(201,168,76,0.35)' : 'none';
   });
+  try { fillXmasSettingsModal(); } catch (e) {}
   modal.classList.add('open');
 }
 
@@ -10973,12 +11100,125 @@ function saveThemeSetup() {
   const labels = {
     classic: 'Classic', midnight: 'Midnight', ocean: 'Ocean',
     sunset: 'Sunset', forest: 'Forest', royal: 'Royal', rose: 'Rose',
-    aurora: 'Aurora', highcontrast: 'High Contrast'
+    aurora: 'Aurora', highcontrast: 'High Contrast', christmas: 'Christmas'
   };
+  try { saveXmasSettingsFromModal(); } catch (e) {}
   toast('✅ Theme set to ' + (labels[id] || id));
   closeModal('theme-setup-modal');
 }
 
+// ══════════════ CHRISTMAS DECORATIONS (per device) ══════════════
+const XMAS_KEY = 'nazareth_xmas_decor';
+function xmasSettings() {
+  let o = {}; try { o = JSON.parse(localStorage.getItem(XMAS_KEY) || '{}') || {}; } catch (e) {}
+  return { mode: ['auto', 'on', 'off'].includes(o.mode) ? o.mode : 'auto', snow: o.snow !== false, lights: o.lights !== false, greet: o.greet !== false };
+}
+/** The festive season: 1 December – 6 January (Epiphany). */
+function isXmasSeason(d) { d = d || new Date(); const m = d.getMonth() + 1, day = d.getDate(); return m === 12 || (m === 1 && day <= 6); }
+function xmasActive() { const st = xmasSettings(); return st.mode === 'on' || (st.mode === 'auto' && isXmasSeason()); }
+function fillXmasSettingsModal() {
+  const st = xmasSettings();
+  document.querySelectorAll('input[name="xmas-mode"]').forEach(r => { r.checked = r.value === st.mode; });
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.checked = v; };
+  set('xmas-snow-ck', st.snow); set('xmas-lights-ck', st.lights); set('xmas-greet-ck', st.greet);
+}
+function saveXmasSettingsFromModal() {
+  const r = document.querySelector('input[name="xmas-mode"]:checked');
+  if (!r) return;
+  const ck = id => { const e = document.getElementById(id); return e ? e.checked : true; };
+  try { localStorage.setItem(XMAS_KEY, JSON.stringify({ mode: r.value, snow: ck('xmas-snow-ck'), lights: ck('xmas-lights-ck'), greet: ck('xmas-greet-ck') })); } catch (e) {}
+  applyXmasDecor();
+  try { if (typeof renderDashboard === 'function' && document.querySelector('#page-dashboard.active')) renderDashboard(); } catch (e) {}
+}
+let _xmasSnow = null;
+function _xmasStartSnow() {
+  if (_xmasSnow) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cv = document.createElement('canvas'); cv.id = 'xmas-snow'; document.body.appendChild(cv);
+  const ctx = cv.getContext('2d'); let W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const resize = () => { W = window.innerWidth; H = window.innerHeight; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  resize(); window.addEventListener('resize', resize);
+  const N = Math.round(Math.min(90, Math.max(35, W / 18)));
+  const flakes = Array.from({ length: N }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 0.8 + Math.random() * 2.4, v: 0.35 + Math.random() * 0.9, ph: Math.random() * 6.28, sw: 0.3 + Math.random() * 0.7 }));
+  let last = performance.now(), raf = 0;
+  const tick = now => {
+    const dt = Math.min(50, now - last) / 16.67; last = now;
+    ctx.clearRect(0, 0, W, H);
+    // white flakes with a soft blue-grey edge, so they show on light and dark screens alike
+    ctx.shadowColor = 'rgba(70,100,140,0.55)'; ctx.shadowBlur = 4;
+    for (const f of flakes) {
+      f.y += f.v * dt; f.ph += 0.012 * dt; f.x += Math.sin(f.ph) * f.sw * dt;
+      if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; }
+      if (f.x > W + 4) f.x = -4; else if (f.x < -4) f.x = W + 4;
+      ctx.fillStyle = 'rgba(205,222,242,0.95)'; ctx.beginPath(); ctx.arc(f.x, f.y, f.r + 0.6, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,1)'; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.2832); ctx.fill();
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  const vis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+  document.addEventListener('visibilitychange', vis);
+  raf = requestAnimationFrame(tick);
+  _xmasSnow = { stop() { cancelAnimationFrame(raf); window.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', vis); cv.remove(); } };
+}
+function _xmasLightsSvg() {
+  const cols = ['#ff3b4e', '#ffd34d', '#35d07f', '#4da3ff', '#ff8ad8'];
+  let bulbs = '', wire = 'M0,6';
+  for (let i = 0; i < 60; i++) {
+    const x = i * 40 + 20; wire += ' Q' + (x - 10) + ',14 ' + x + ',10 T' + (x + 20) + ',6';
+    const c = cols[i % cols.length];
+    bulbs += `<g class="bulb" style="color:${c}"><rect x="${x - 2}" y="9" width="4" height="4" rx="1" fill="#2b3a2f"/><ellipse cx="${x}" cy="17" rx="4.2" ry="6" fill="${c}"/><ellipse cx="${x - 1.3}" cy="15" rx="1.2" ry="2" fill="#fff" opacity=".55"/></g>`;
+  }
+  return `<svg viewBox="0 0 2400 26" preserveAspectRatio="xMinYMin slice" xmlns="http://www.w3.org/2000/svg"><path d="${wire}" fill="none" stroke="#2b3a2f" stroke-width="1.6"/>${bulbs}</svg>`;
+}
+function applyXmasDecor() {
+  const on = xmasActive(), st = xmasSettings();
+  document.documentElement.classList.toggle('xmas-on', on);
+  if (on && st.snow) _xmasStartSnow(); else if (_xmasSnow) { _xmasSnow.stop(); _xmasSnow = null; }
+  let lt = document.getElementById('xmas-lights');
+  // the lights hang from the bottom edge of the top bar, so they never cover its text
+  const bar = document.querySelector('.topbar');
+  if (on && st.lights && bar) {
+    if (!lt) { lt = document.createElement('div'); lt.id = 'xmas-lights'; lt.innerHTML = _xmasLightsSvg(); }
+    if (lt.parentElement !== bar) { bar.classList.add('xmas-host'); if (getComputedStyle(bar).position === 'static') bar.style.position = 'relative'; bar.appendChild(lt); }
+  } else if (lt) lt.remove();
+}
+/** Festive greeting for the dashboard hero (null when decorations are off). */
+function xmasGreeting(name) {
+  if (!xmasActive() || !xmasSettings().greet) return null;
+  const d = new Date(), m = d.getMonth() + 1, day = d.getDate(), nm = name ? ', ' + name : '';
+  const y = m === 1 ? d.getFullYear() - 1 : d.getFullYear();
+  const xmas = new Date(y, 11, 25), days = Math.round((xmas - new Date(d.getFullYear(), d.getMonth(), day)) / 86400000);
+  let title, chip;
+  if (m === 12 && day === 24) { title = 'Happy Christmas Eve' + nm + '! 🎄'; chip = '🎁 Christmas is tomorrow'; }
+  else if (m === 12 && day === 25) { title = 'Merry Christmas' + nm + '! 🎄'; chip = '✨ Wishing you and your family a blessed Christmas'; }
+  else if (m === 12 && day === 26) { title = 'Happy Boxing Day' + nm + '! 🎁'; chip = '🎄 Season\'s greetings from Nazareth Methodist Academy'; }
+  else if ((m === 12 && day === 31)) { title = 'Happy New Year\'s Eve' + nm + '! 🎆'; chip = '🎉 ' + (d.getFullYear() + 1) + ' is almost here'; }
+  else if (m === 1 && day <= 6) { title = 'Happy New Year' + nm + '! 🎆'; chip = '✨ Wishing you a blessed and successful ' + d.getFullYear(); }
+  else if (m === 12 && days > 0) {
+    const hr = d.getHours(); title = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + nm + ' 🎄';
+    chip = '🎅 ' + days + ' day' + (days !== 1 ? 's' : '') + ' to Christmas';
+  } else { const hr = d.getHours(); title = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + nm + ' 🎄'; chip = '🎄 Season\'s greetings'; }
+  return { title, chip };
+}
+function xmasDecorateHero() {
+  const hero = document.getElementById('dash-hero-title');
+  if (!hero) return;
+  const wrap = hero.closest('.dash-hero-overlay') || hero.parentElement;
+  wrap.querySelectorAll('.xmas-chip').forEach(e => e.remove());
+  const host = wrap.parentElement; if (host) host.querySelectorAll('.xmas-hero-deco').forEach(e => e.remove());
+  const name = typeof welcomeDisplayName === 'function' ? welcomeDisplayName() : (currentUser ? currentUser.username : '');
+  const g = xmasGreeting(name);
+  if (!g) return;
+  hero.textContent = g.title;
+  const chip = document.createElement('div'); chip.className = 'xmas-chip'; chip.textContent = g.chip; wrap.appendChild(chip);
+  if (host) { if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; const dc = document.createElement('div'); dc.className = 'xmas-hero-deco'; dc.textContent = '🎄🎁⭐'; host.appendChild(dc); }
+}
+// start as soon as the page is ready, and re-check at midnight-ish (season start / end)
+(function () {
+  const go = () => { try { applyXmasDecor(); } catch (e) {} };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  setInterval(go, 60 * 60 * 1000);
+})();
 // Apply saved theme as early as possible (also re-applied on app boot)
 try { applyTheme(getSavedTheme()); } catch (e) {}
 window.applyTheme = applyTheme;
@@ -12182,13 +12422,12 @@ function renderPaySecurityNotice() {
     <button class="btn btn-sm btn-gold" onclick="securePayrollDataNow()">Secure payroll data</button></div>`;
 }
 
-/** Write a whole year's data without touching the server-only keys (a plain set() of the year is refused by the rules). */
+/** Write a whole year's data without touching the server-only keys (a plain set() of the year is refused by the rules).
+ *  Each key goes to its own area (shared / finance / HR); keys the server has but this copy doesn't are removed, like set() did. */
 function fbWriteYear(path, obj) {
-  const up = {};
-  Object.keys(obj || {}).forEach(k => { if (!FB_LOCKED_KEYS.includes(k)) up[k] = obj[k] === undefined ? null : obj[k]; });
-  // keys the server has but this copy doesn't: remove them, like set() did
-  try { Object.keys(_lastSavedSnapshot || {}).forEach(k => { if (!(k in up) && !FB_LOCKED_KEYS.includes(k) && k !== 'usageLog') up[k] = null; }); } catch (e) {}
-  return fbDb.ref(path).update(typeof sanitizeUndefined === 'function' ? sanitizeUndefined(up) : up);
+  const yearKey = String(path).split('/')[1] || ACTIVE_YEAR;
+  const up = yearWriteUpdates(yearKey, obj, _areas, Object.keys(_lastSavedSnapshot || {}));
+  return fbDb.ref().update(up);
 }
 
 // ── Change-tracking baseline for saveDb() ──
@@ -12680,6 +12919,258 @@ function sanitizeUndefined(value) {
   return out;
 }
 
+// ══════════════ DATA AREAS: who can read which part of the school's data ══════════════
+// Until an Admin runs "Secure school data" for a year, everything lives in
+// nazareth_academy/<year> as before. Afterwards (marked by <year>/_dataAreas):
+//   nazareth_academy/<year>  shared school data — every signed-in user
+//   nazareth_finance/<year>  fees, payments, income, expenses, ledger, bank, budgets — FIN_ROLES only
+//   nazareth_hr/<year>       staff HR profiles — HR_ROLES + people granted access; each person reads their own
+//   nazareth_logs/<year>     usage log and grade change history — loaded only when an audit page is opened
+// database.rules.json enforces all of this on the server.
+const FIN_ROLES = ['Admin', 'Bursar', 'Secretary', 'Headteacher'];
+const HR_ROLES  = ['Admin', 'Bursar', 'Secretary'];
+const FIN_KEYS = ['payments','revenue','expenses','txHistory','pettyCash','carryForwards','fixedAssets','inventory','churchInvestment',
+  'assets','bankAccounts','bankLedger','statutoryPayments','bankReconciliations','bankCleared','journalEntries','pendingJournalEntries',
+  'budgets','feedingMonthlyBudget','feedingBudgetOverrides','feedingBudgetRequests','feedingLedger','feedingFees','feedingCovered',
+  'feedingDiscounts','feedingExemptions','feedingSmsLog','feeDiscounts','groupSubAccounts','groupTransactions','customAssetLiabAccounts',
+  'shopTransactions','payrollSmsLog','anomalyCases','integrityRepairLog','statutoryFilings',
+  'nextRevId','nextExpId','nextTxId','nextPcId','nextAssetId','nextBankAccountId','nextBankId','nextStatPayId','nextJournalId',
+  'nextPendingJeId','nextGroupSubId','nextGroupTxId','nextShopTxId','nextFeedingBudgetId','nextAnomalyCaseId','nextFilingId'];
+const HR_KEYS = ['staffHrRecords', 'staffHrDetails'];
+const LOG_KEYS = ['usageLog', 'gradeAudit'];
+/** Which area a top-level key belongs to. Balance-sheet figures (bs…) are finance. */
+function keyArea(k) {
+  if (FIN_KEYS.includes(k) || /^bs[A-Z]/.test(k)) return 'finance';
+  if (HR_KEYS.includes(k)) return 'hr';
+  if (LOG_KEYS.includes(k)) return 'logs';
+  return 'shared';
+}
+let _areas = { finance: false, hr: false, logs: false }; // has this year been split?
+let _areaData = { finance: null, hr: null, hrOwn: null };
+let _areaPaths = {};
+let _lastSharedRaw = null, _mainSnapHandler = null;
+let _hrGrant = false;
+function areaRoot(area, yearKey) { return 'nazareth_' + area + '/' + (yearKey || ACTIVE_YEAR); }
+function canReadArea(area) {
+  if (!currentUser) return false;
+  if (area === 'finance') return FIN_ROLES.includes(currentUser.role);
+  if (area === 'hr') return HR_ROLES.includes(currentUser.role) || _hrGrant;
+  return true;
+}
+/** Where a top-level key is saved for the active year. */
+function fbKeyPath(k) {
+  const a = keyArea(k);
+  if ((a === 'finance' || a === 'hr') && _areas[a]) return areaRoot(a) + '/' + k;
+  return FB_PATH + '/' + k;
+}
+/** May this device save this key at all? (Never try to write data the server will refuse.) */
+function canWriteKey(k) {
+  const a = keyArea(k);
+  if (a === 'logs') return !_areas.logs && k !== 'usageLog'; // logs are appended directly once split
+  if ((a === 'finance' || a === 'hr') && _areas[a]) return canReadArea(a);
+  return true;
+}
+function _hrMapToArray(m) { return Array.isArray(m) ? m.filter(Boolean) : Object.keys(m || {}).map(k => m[k]).filter(Boolean); }
+/** Shared snapshot + the areas this user may see → one object, exactly like the old single tree. */
+function combineAreas(shared) {
+  const data = shared ? Object.assign({}, shared) : null;
+  if (!data) return data;
+  _areas = Object.assign({ finance: false, hr: false, logs: false }, data._dataAreas || {});
+  if (_areas.finance) {
+    Object.keys(data).forEach(k => { if (keyArea(k) === 'finance') delete data[k]; }); // stale copies left by old app versions
+    if (_areaData.finance) Object.assign(data, _areaData.finance);
+  }
+  if (_areas.hr) {
+    HR_KEYS.forEach(k => delete data[k]);
+    if (_areaData.hr) {
+      data.staffHrRecords = _hrMapToArray(_areaData.hr.staffHrRecords);
+      if (_areaData.hr.staffHrDetails) data.staffHrDetails = _areaData.hr.staffHrDetails;
+    } else if (_areaData.hrOwn) data.staffHrRecords = [_areaData.hrOwn];
+    // remove HR copies once hidden inside headteacher remarks by older builds
+    if (data.htComments) { const h = Object.assign({}, data.htComments); Object.keys(h).forEach(k => { if (k.indexOf('__staffHr:') === 0) delete h[k]; }); data.htComments = h; }
+  }
+  if (_areas.logs) LOG_KEYS.forEach(k => delete data[k]);
+  return data;
+}
+/** Data this user may not see is removed from this device (and from its offline copy). */
+function stripUnreadableAreas() {
+  const fresh = typeof DB_SEED !== 'undefined' ? DB_SEED : {};
+  ['finance', 'hr'].forEach(a => {
+    if (!_areas[a] || canReadArea(a)) return;
+    Object.keys(db).forEach(k => {
+      if (keyArea(k) !== a) return;
+      if (a === 'hr' && k === 'staffHrRecords' && _areaData.hrOwn) { db[k] = [_areaData.hrOwn]; return; }
+      db[k] = fresh[k] !== undefined ? JSON.parse(JSON.stringify(fresh[k])) : (Array.isArray(db[k]) ? [] : (typeof db[k] === 'number' ? 0 : {}));
+    });
+  });
+}
+function _rerunMain() { if (_mainSnapHandler && _lastSharedRaw !== null) _mainSnapHandler({ val: () => _lastSharedRaw, exists: () => !!_lastSharedRaw, _area: true }); }
+/** Attach / detach the area listeners this user needs (after the shared data has told us what is split). */
+function ensureAreaListeners() {
+  if (typeof fbDb === 'undefined' || !fbDb) return;
+  const want = {};
+  if (_areas.finance && canReadArea('finance')) want.finance = areaRoot('finance');
+  if (_areas.hr) {
+    if (canReadArea('hr')) want.hr = areaRoot('hr');
+    else { const me = typeof myEmployeeRecord === 'function' ? myEmployeeRecord() : null; if (me) want.hrOwn = areaRoot('hr') + '/staffHrRecords/' + String(me.id); }
+  }
+  Object.keys(_areaPaths).forEach(a => {
+    if (want[a] !== _areaPaths[a]) { try { fbDb.ref(_areaPaths[a]).off(); } catch (e) {} delete _areaPaths[a]; _areaData[a] = null; }
+  });
+  Object.keys(want).forEach(a => {
+    if (_areaPaths[a] === want[a]) return;
+    _areaPaths[a] = want[a];
+    fbDb.ref(want[a]).on('value', snap => {
+      if (_areaPaths[a] !== want[a]) return;
+      _areaData[a] = snap.val() || (a === 'hrOwn' ? null : {});
+      _rerunMain();
+    }, err => { console.warn('[areas] cannot read ' + want[a], err && err.code); _areaData[a] = null; });
+  });
+}
+function detachAreaListeners() {
+  Object.keys(_areaPaths).forEach(a => { try { fbDb.ref(_areaPaths[a]).off(); } catch (e) {} });
+  _areaPaths = {}; _areaData = { finance: null, hr: null, hrOwn: null };
+}
+/** Does this user have HR access granted by an Admin? (nazareth_access/hr/<user>) */
+function loadHrGrant() {
+  if (typeof fbDb === 'undefined' || !fbDb || !currentUser) return;
+  const key = typeof usageUserKey === 'function' ? usageUserKey(currentUser.username) : String(currentUser.username).toLowerCase();
+  fbDb.ref('nazareth_access/hr/' + key).once('value').then(sn => {
+    const g = sn.val() === true;
+    if (g !== _hrGrant) { _hrGrant = g; ensureAreaListeners(); _rerunMain(); }
+  }).catch(() => {});
+}
+/** Read a whole year (e.g. last year, for comparisons) from every area this user may see. */
+async function readYearCombined(yearKey) {
+  const sh = (await fbDb.ref('nazareth_academy/' + yearKey).once('value')).val();
+  if (!sh) return sh;
+  const out = Object.assign({}, sh);
+  const ar = sh._dataAreas || {};
+  if (ar.finance && FIN_ROLES.includes(currentUser && currentUser.role)) {
+    try { Object.assign(out, (await fbDb.ref(areaRoot('finance', yearKey)).once('value')).val() || {}); } catch (e) {}
+  }
+  if (ar.hr && canReadArea('hr')) {
+    try { const h = (await fbDb.ref(areaRoot('hr', yearKey)).once('value')).val() || {}; out.staffHrRecords = _hrMapToArray(h.staffHrRecords); } catch (e) {}
+  }
+  return out;
+}
+/** Multi-location update object for writing a whole year (restore / reset / new year), split by area. */
+function yearWriteUpdates(yearKey, obj, areas, removeKeys) {
+  const up = {};
+  const put = (k, v) => {
+    const a = keyArea(k);
+    if (a === 'logs') return;
+    if (FB_LOCKED_KEYS.includes(k)) return;
+    const root = ((a === 'finance' || a === 'hr') && areas[a]) ? areaRoot(a, yearKey) : 'nazareth_academy/' + yearKey;
+    if (k === 'staffHrRecords' && areas.hr) {
+      _hrMapToArray(v).forEach(r => { if (r && r.empId != null) up[root + '/staffHrRecords/' + String(r.empId)] = sanitizeUndefined(r); });
+      return;
+    }
+    if ((k === 'grades' || k === 'gradeComponents') && v && typeof v === 'object') {
+      // the rules check each saved mark on its own, so these go in entry by entry
+      Object.keys(v).forEach(gk => { up[root + '/' + k + '/' + gk] = v[gk] == null ? null : sanitizeUndefined(v[gk]); });
+      return;
+    }
+    up[root + '/' + k] = v === undefined ? null : sanitizeUndefined(v);
+  };
+  Object.keys(obj || {}).forEach(k => put(k, obj[k]));
+  (removeKeys || []).forEach(k => { if (!(k in (obj || {})) && keyArea(k) !== 'logs' && !FB_LOCKED_KEYS.includes(k) && k !== 'grades' && k !== 'gradeComponents' && k !== 'staffHrRecords') put(k, null); });
+  return up;
+}
+/** Server copy of the grade-lock permissions, in a form the database rules can check. Admin keeps it in step. */
+function gradeLockAclFrom(p) {
+  const map = arr => { const o = {}; (arr || []).forEach(v => { const k = typeof usageUserKey === 'function' ? usageUserKey(String(v)) : String(v).toLowerCase(); if (k) o[k] = true; }); return o; };
+  const roles = arr => { const o = {}; (arr || []).forEach(r => { if (r && !/[.#$\[\]\/]/.test(r)) o[r] = true; }); return o; };
+  return {
+    edit: { roles: roles(p.edit), users: map(p.editUsers) },
+    del:  { roles: roles([].concat(p.delete || [], p.bulk || [])), users: map([].concat(p.deleteUsers || [], p.bulkUsers || [])) }
+  };
+}
+function syncGradeLockAcl() {
+  try {
+    if (!currentUser || currentUser.role !== 'Admin' || typeof gradeLockPerms !== 'function') return;
+    const want = gradeLockAclFrom(gradeLockPerms());
+    if (_mEq(db.gradeLockAcl || {}, want)) return;
+    db.gradeLockAcl = want;
+    saveDb();
+  } catch (e) { console.warn('grade lock acl', e); }
+}
+// ── Settings → Staff HR Access: who besides Admin / Bursar / Secretary may see staff HR profiles ──
+async function openHrAccessSetup() {
+  if (!currentUser || currentUser.role !== 'Admin') { toast('⛔ Only an Admin can do this', 'error'); return; }
+  let granted = {};
+  try { granted = (await fbDb.ref('nazareth_access/hr').once('value')).val() || {}; } catch (e) { toast('⚠ Could not load the access list — are the new database rules deployed?', 'error'); return; }
+  let users = [];
+  try { const { data } = await cfListUsers(); users = (data || []).filter(u => u && u.username && !HR_ROLES.includes(u.role)); }
+  catch (e) { toast('⚠ Could not load the user list: ' + ((e && e.message) || e), 'error'); return; }
+  let ov = document.getElementById('hr-access-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'hr-access-modal'; document.body.appendChild(ov); }
+  ov.innerHTML = `<div class="modal" style="width:min(520px,96vw);max-height:90vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🪪 Staff HR Access</span><button class="modal-close" onclick="closeModal('hr-access-modal')">✕</button></div>
+    <div style="padding:12px 18px;overflow:auto">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Staff HR profiles (date of birth, qualifications, next of kin, contracts) can always be seen by <b>${HR_ROLES.join(', ')}</b>. Every staff member can see their own profile. Tick anyone else who should see <b>all</b> profiles.</div>
+      ${users.length ? users.map(u => { const k = usageUserKey(u.username); return `<label style="display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--border);font-size:12.5px">
+        <input type="checkbox" class="hr-acc" value="${esc(k)}" ${granted[k] === true ? 'checked' : ''}> <b>${esc(u.username)}</b> <span style="color:var(--muted)">${esc(u.role)}${u.class ? ' · ' + esc(u.class) : ''}</span></label>`; }).join('')
+        : '<div style="color:var(--muted);font-size:12px">No other users.</div>'}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn btn-outline" onclick="closeModal('hr-access-modal')">Cancel</button><button class="btn btn-primary" onclick="saveHrAccessSetup()">💾 Save</button></div>
+    </div></div>`;
+  ov.classList.add('open');
+}
+async function saveHrAccessSetup() {
+  const up = {};
+  document.querySelectorAll('#hr-access-modal .hr-acc').forEach(cb => { up[cb.value] = cb.checked ? true : null; });
+  try { await fbDb.ref('nazareth_access/hr').update(up); toast('✅ Staff HR access saved — it applies the next time those people open the portal'); closeModal('hr-access-modal'); }
+  catch (e) { toast('⚠ Could not save: ' + ((e && e.message) || e), 'error'); }
+}
+/** Admin: move this year's finance, HR and log data into their protected areas (server function). */
+async function secureSchoolDataNow() {
+  if (!currentUser || currentUser.role !== 'Admin') { toast('⛔ Only an Admin can do this', 'error'); return; }
+  if (!fbFunctions) { toast('⚠ Cannot reach the server', 'error'); return; }
+  if (!confirm('Secure the school data for ' + (typeof yearKeyToDisplay === 'function' ? yearKeyToDisplay(ACTIVE_YEAR).long : ACTIVE_YEAR) + '?\n\n• Fees, payments, expenses, ledger and bank: only Admin, Bursar, Secretary and Headteacher\n• Staff HR profiles: only Admin, Bursar, Secretary and people you give access to (everyone still sees their own)\n• Usage log and grade history: loaded only when opened\n\nMake sure everyone has reloaded the portal first. Nothing is deleted.')) return;
+  try {
+    toast('⏳ Securing school data…');
+    const { data } = await fbFunctions.httpsCallable('secureSchoolData')({ yearKey: ACTIVE_YEAR });
+    toast('🔒 School data secured — ' + (data.finance || 0) + ' finance, ' + (data.hr || 0) + ' staff HR and ' + (data.logs || 0) + ' log section(s) moved', 'success');
+  } catch (e) {
+    toast('⚠ Could not secure the data: ' + ((e && e.message) || e) + ' — are the new Cloud Functions deployed?', 'error');
+  }
+}
+function renderDataSecurityNotice() {
+  const el = document.getElementById('dash-data-security');
+  if (!el) return;
+  const need = currentUser && currentUser.role === 'Admin' && window._dbLoaded && !(_areas.finance && _areas.hr && _areas.logs);
+  el.innerHTML = need ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;padding:10px 14px;border-radius:10px;background:var(--amber-light);border:1px solid rgba(151,100,13,.35);color:var(--amber);font-size:12.5px">
+    <span style="font-size:18px">🔐</span>
+    <div style="flex:1"><b>Fees, accounts and staff HR profiles can still be seen by every user.</b> Move them into protected areas once everyone has reloaded the portal.</div>
+    <button class="btn btn-sm btn-gold" onclick="secureSchoolDataNow()">Secure school data</button></div>` : '';
+}
+// ── Logs (usage log, grade change history): written straight to their own area, loaded on demand ──
+function logsRoot() { return areaRoot('logs'); }
+let _logsLoaded = {};
+/** Load a log for viewing (audit pages). Resolves with the data and caches it in db for the page. */
+async function loadLog(key) {
+  if (!_areas.logs || typeof fbDb === 'undefined' || !fbDb) return db[key];
+  const v = (await fbDb.ref(logsRoot() + '/' + key).once('value')).val() || {};
+  db[key] = key === 'gradeAudit' ? Object.keys(v).map(k => v[k]).filter(Boolean).sort((a, b) => String(a.at).localeCompare(String(b.at))) : v;
+  _logsLoaded[key] = true;
+  return db[key];
+}
+/** The usage log feeds rankings on the dashboards: fetched once in the background and every 15 minutes,
+ *  instead of being downloaded again with every save. */
+let _usageLogTimer = null;
+function ensureUsageLogLoaded() {
+  if (!_areas.logs || _usageLogTimer) return;
+  const go = () => loadLog('usageLog').then(() => {
+    try { const pg = document.querySelector('.page.active'); if (pg && /dashboard|teacherdashboard|staffranking|usage/i.test(pg.id) && typeof navigate === 'function') navigate(pg.id.replace('page-', '')); } catch (e) {}
+  }).catch(() => {});
+  setTimeout(go, 2500);
+  _usageLogTimer = setInterval(go, 15 * 60 * 1000);
+}
+function appendGradeAuditRemote(entry) {
+  if (!_areas.logs || typeof fbDb === 'undefined' || !fbDb) return false;
+  fbDb.ref(logsRoot() + '/gradeAudit/' + String(entry.id).replace(/[.#$\[\]\/]/g, '-')).set(sanitizeUndefined(entry)).catch(e => console.warn('grade audit', e));
+  return true;
+}
 // ══════════════ SAFE MULTI-USER SAVE: THREE-WAY MERGE ══════════════
 // Why data used to go missing: saveDb() wrote whole sections (all grades, all fee
 // transactions, all students…) and the last device to save replaced everyone
@@ -12891,6 +13382,7 @@ function _saveDbNow(bypassLock) {
   const serialized = {};
   Object.keys(db).forEach(key => {
     if (FB_LOCKED_KEYS.includes(key) || key === 'usageLog') return; // usageLog is written by flushUsageLog(), never by saveDb
+    if (!canWriteKey(key)) return; // an area this user may not see / logs written directly
     let json;
     try {
       json = JSON.stringify(db[key]);
@@ -12973,15 +13465,41 @@ function _saveDbNow(bypassLock) {
     }
     return upd;
   };
+  // Keys the database rules check entry by entry: never send them as one block.
+  const _ENTRYWISE = ['grades', 'gradeComponents'];
+  const _sendChunks = (ref, upd) => {
+    const ks = Object.keys(upd);
+    if (ks.length <= 2500) return ref.update(upd);
+    const parts = []; for (let i = 0; i < ks.length; i += 2500) { const o = {}; ks.slice(i, i + 2500).forEach(k => { o[k] = upd[k]; }); parts.push(o); }
+    return parts.reduce((pr, o) => pr.then(() => ref.update(o)), Promise.resolve());
+  };
+  const _entrywiseUpdates = (loc, base) => {
+    const upd = {}; loc = _mIsObj(loc) ? loc : {}; base = _mIsObj(base) ? base : {};
+    new Set([...Object.keys(base), ...Object.keys(loc)]).forEach(k => {
+      const b = base[k], l = loc[k];
+      if (_mEq(b, l)) return;
+      if (_mIsObj(b) && _mIsObj(l)) new Set([...Object.keys(b), ...Object.keys(l)]).forEach(f => { if (!_mEq(b[f], l[f])) upd[k + '/' + f] = l[f] == null ? null : sanitizeUndefined(l[f]); });
+      else upd[k] = l == null ? null : sanitizeUndefined(l);
+    });
+    return upd;
+  };
   const _txOne = key => {
     const base = (_lastSavedSnapshot[key] === undefined) ? undefined : JSON.parse(_lastSavedSnapshot[key]);
-    const upd = _granularUpdates(key, base);
+    const ref = fbDb.ref(fbKeyPath(key));
+    if (key === 'staffHrRecords' && _areas.hr) {
+      // HR area keeps one record per staff member (so each person can be allowed to read their own)
+      const toMap = a => { const o = {}; _mToArr(a).forEach(r => { if (r && r.empId != null) o[String(r.empId)] = r; }); return o; };
+      const upd = _entrywiseUpdates(toMap(_sent[key]), toMap(base));
+      _merged[key] = _sent[key];
+      return Object.keys(upd).length ? _sendChunks(ref, upd) : Promise.resolve();
+    }
+    const upd = _granularUpdates(key, base) || (_ENTRYWISE.includes(key) ? _entrywiseUpdates(_sent[key], base) : null);
     if (upd) {
       _merged[key] = _sent[key];
       if (!Object.keys(upd).length) return Promise.resolve();
-      return fbDb.ref(FB_PATH + '/' + key).update(upd);
+      return _sendChunks(ref, upd);
     }
-    return fbDb.ref(FB_PATH + '/' + key).transaction(current => {
+    return ref.transaction(current => {
       const cur = (current === null) ? undefined : current;
       const m = mergeDbKey(key, base, _sent[key], cur);
       _merged[key] = (m === undefined) ? null : m;
@@ -13049,6 +13567,18 @@ function _saveDbNow(bypassLock) {
     })
     .catch(err => {
       console.warn('Firebase save failed:', err);
+      if (/permission/i.test(String((err && (err.code || err.message)) || ''))) {
+        // The server refused (not allowed for this user). Retrying would never work: go back to the
+        // server's copy of these sections so the screen shows what is really saved.
+        changedKeys.forEach(key => {
+          try { const b = _lastSavedSnapshot[key]; db[key] = b === undefined ? (Array.isArray(db[key]) ? [] : (typeof db[key] === 'object' ? {} : db[key])) : JSON.parse(b); } catch (e) {}
+          _pendingKeys.delete(key);
+        });
+        _isSaving = false; setSyncStatus('saved');
+        toast('⛔ The server refused this change — you don\'t have permission (for example, changing a saved mark). Nothing was changed.', 'error');
+        try { const pg = document.querySelector('.page.active'); if (pg && typeof navigate === 'function') navigate(pg.id.replace('page-', '')); } catch (e) {}
+        return;
+      }
       // Restore only the fields this save touched — the rest of db was never
       // part of this write and doesn't need to be touched at all.
       Object.keys(_rollback).forEach(key => { db[key] = _rollback[key]; /* stays pending: it will be retried */ });
@@ -13237,6 +13767,7 @@ function retryLoadDb() {
   if (!fbDb) { toast('⚠ No cloud connection available on this device', 'error'); return; }
   const m = document.getElementById('db-load-msg'); if (m) m.innerHTML = '⏳ Trying to reach the server…';
   try { fbDb.ref(FB_PATH).off(); } catch (e) {}
+  try { detachAreaListeners(); } catch (e) {}
   initDb(window._initDbCallback || function () {});
 }
 window.addEventListener('online', () => { if (!window._dbLoaded && typeof fbDb !== 'undefined' && fbDb) retryLoadDb(); });
@@ -13276,16 +13807,17 @@ function initDb(callback) {
     return;
   }
   dbLoadWatchdogStart();
-  fbDb.ref(FB_PATH).on('value', snap => {
+  fbDb.ref(FB_PATH).on('value', _mainSnapHandler = snap => {
     // Incoming data is never thrown away any more (it used to be ignored while this
     // device was saving, so the next save sent an out-of-date copy back up and wiped
     // other users' work). Instead, any changes on this device that the server hasn't
     // confirmed yet are remembered here and merged back on top after the load below.
-    const data = snap.val();
+    if (!snap._area) _lastSharedRaw = snap.val();
+    const data = combineAreas(_lastSharedRaw);
     const _unsent = {};
     if (window._dbLoaded && _lastSavedSnapshot && data) {
       Object.keys(db).forEach(k => {
-        if (k === 'usageLog' || FB_LOCKED_KEYS.includes(k)) return;
+        if (k === 'usageLog' || FB_LOCKED_KEYS.includes(k) || !canWriteKey(k)) return;
         let j; try { j = JSON.stringify(db[k]); } catch (e) { return; }
         if (j === undefined || j === _lastSavedSnapshot[k]) return;
         _unsent[k] = { base: _lastSavedSnapshot[k] === undefined ? undefined : JSON.parse(_lastSavedSnapshot[k]), local: JSON.parse(j) };
@@ -13511,6 +14043,8 @@ function initDb(callback) {
     // switching academic year, saveDb() needs an accurate "what does Firebase
     // actually have right now" snapshot to diff future saves against.
     try { ensurePrivateListener(); applyPrivateData(); } catch (e) { console.warn('private data', e); }
+    try { if (_areas.logs) { LOG_KEYS.forEach(k => { if (!_logsLoaded[k]) db[k] = k === 'gradeAudit' ? [] : {}; }); } stripUnreadableAreas(); ensureAreaListeners(); } catch (e) { console.warn('areas', e); }
+    try { if (!snap._area) { syncGradeLockAcl(); loadHrGrant(); ensureUsageLogLoaded(); } renderDataSecurityNotice(); } catch (e) {}
     refreshSaveSnapshot();
     // Put this device's unsent changes back on top of the fresh server data, then send them.
     const _unsentKeys = Object.keys(_unsent);
@@ -15252,6 +15786,8 @@ const MODULE_DEFS = {
       { icon:'📝', label:'Assessment Categories', action:'openGradeCatsModal', adminOnly:true },
       { icon:'🗒️', label:'Report Card Traits & Remarks', action:'openRcTraitsSetup', adminOnly:true },
       { icon:'🔒', label:'Secure Payroll Data', action:'securePayrollDataNow', adminOnly:true },
+      { icon:'🔐', label:'Secure School Data (fees, HR, logs)', action:'secureSchoolDataNow', adminOnly:true },
+      { icon:'🪪', label:'Staff HR Access', action:'openHrAccessSetup', adminOnly:true },
       { icon:'🏆', label:'Best Teacher of the Term', action:'openBestTeacherSetup', adminOnly:true },
       { icon:'⏰', label:'Attendance Alerts & Clock-in Rules', action:'openAttendanceRulesSetup', adminOnly:true },
       { icon:'🏠', label:'Section/House Setup', action:'openHouseSetupModal', adminOnly:true },
@@ -15498,7 +16034,7 @@ function navigate(page, _isBack) {
     toast('✏️ ' + geDraftCount() + ' unsaved mark(s) kept as a draft on this device — go back to Grade Entry and click Save grades', 'error');
   }
   document.getElementById('topbar-title').textContent = pageTitles[page];
-  setTimeout(() => { try { presenceUpdate(); presenceRender(); } catch (e) {} try { renderAttendanceAlertStrip(); } catch (e) {} }, 0);
+  setTimeout(() => { try { presenceUpdate(); presenceRender(); } catch (e) {} try { renderAttendanceAlertStrip(); } catch (e) {} try { checkClockInReminder(); } catch (e) {} }, 0);
   // ── History management ──
   if (!_isBack && window._currentPage && window._currentPage !== page) {
     // Push the page we're leaving onto the stack
@@ -15774,6 +16310,7 @@ function openTxHistoryModal(sid) {
   document.getElementById('tx-date').value = today();
   document.getElementById('tx-amount').value = '';
   document.getElementById('tx-ref').value = '';
+  { const _c = document.getElementById('tx-cheque'); if (_c) _c.value = ''; }
   document.getElementById('tx-method').value = '';
   document.getElementById('tx-bankacct-wrap').style.display = 'none';
   document.getElementById('tx-notes').value = '';
@@ -15998,12 +16535,13 @@ function saveTxEntry() {
   // Strict server-enforced model: ALWAYS pending until Workflow approval.
   // Never touch payments totals or GL here — approveFeePayment() does that.
   const _txEntry1 = pushTxEntry({
-    studentId: sid, term, amount, date, ref, notes, method, bankAccountId,
+    studentId: sid, term, amount, date, ref, notes, method, bankAccountId, chequeNo: ((method) === 'Bank' ? ((document.getElementById('tx-cheque') || {}).value || '').trim() : ''),
     type: 'payment', status: 'pending', _sendSms: true
   });
   saveDb();
   document.getElementById('tx-amount').value = '';
   document.getElementById('tx-ref').value = '';
+  { const _c = document.getElementById('tx-cheque'); if (_c) _c.value = ''; }
   document.getElementById('tx-method').value = '';
   document.getElementById('tx-bankacct-wrap').style.display = 'none';
   document.getElementById('tx-notes').value = '';
@@ -17995,6 +18533,7 @@ function renderDashboard() {
   // Role-based section visibility + quick actions
   try { applyDashboardRoleView(); } catch (e) {}
   try { renderPaySecurityNotice(); } catch (e) {}
+  try { renderDataSecurityNotice(); } catch (e) {}
   try { renderBestTeacherBanner(); } catch (e) {}
   try { renderBestStudentsDashboard(); } catch (e) { console.warn('best students', e); }
   renderSchoolConcerns();
@@ -18025,6 +18564,7 @@ function renderDashboard() {
       : 'Here\'s where things stand today';
     heroSub.textContent = dateStr + ' · ' + termBit;
   }
+  try { xmasDecorateHero(); } catch (e) { console.warn('xmas hero', e); }
 
   // Term status banner
   const dashBanner = document.getElementById('dash-term-banner');
@@ -19204,6 +19744,7 @@ function openAdmissionModal() {
   populateHouseSelect('adm-house-sel');
   document.getElementById('adm-fee-term').value = TERMS[0];
   document.getElementById('adm-fee-mode').value = 'Cash';
+  { const _c = document.getElementById('adm-fee-cheque'); if (_c) _c.value = ''; const _w = document.getElementById('adm-fee-cheque-wrap'); if (_w) _w.style.display = 'none'; }
   document.getElementById('adm-fee-bankacct-wrap').style.display = 'none';
   document.getElementById('adm-appdate').value = today();
   clearAdmPhoto();
@@ -19242,8 +19783,10 @@ function openEditAdmissionModal(id) {
     document.getElementById('adm-fee-bankacct-wrap').style.display = '';
     populateBankAcctSelect('adm-fee-bankacct-sel');
     if (s.feeBankAccountId) document.getElementById('adm-fee-bankacct-sel').value = s.feeBankAccountId;
+    { const _w = document.getElementById('adm-fee-cheque-wrap'); if (_w) _w.style.display = ''; const _c = document.getElementById('adm-fee-cheque'); if (_c) _c.value = s.feeChequeNo || ''; }
   } else {
     document.getElementById('adm-fee-bankacct-wrap').style.display = 'none';
+    { const _w = document.getElementById('adm-fee-cheque-wrap'); if (_w) _w.style.display = 'none'; const _c = document.getElementById('adm-fee-cheque'); if (_c) _c.value = ''; }
   }
   document.getElementById('adm-fee-term').value = s.feeTerm || TERMS[0];
   document.getElementById('adm-address').value = s.address || '';
@@ -19335,6 +19878,7 @@ function saveAdmission() {
       fee:     parseFloat(document.getElementById('adm-fee').value) || 0,
       feeMode: document.getElementById('adm-fee-mode').value,
       feeBankAccountId: document.getElementById('adm-fee-mode').value === 'Bank' ? document.getElementById('adm-fee-bankacct-sel').value : null,
+      feeChequeNo: ((document.getElementById('adm-fee-mode').value) === 'Bank' ? ((document.getElementById('adm-fee-cheque') || {}).value || '').trim() : ''),
       feeTerm: document.getElementById('adm-fee-term').value,
       address: document.getElementById('adm-address').value,
       notes:   document.getElementById('adm-notes').value,
@@ -19378,6 +19922,7 @@ function saveAdmission() {
       fee:     parseFloat(document.getElementById('adm-fee').value) || 0,
       feeMode: document.getElementById('adm-fee-mode').value,
       feeBankAccountId: document.getElementById('adm-fee-mode').value === 'Bank' ? document.getElementById('adm-fee-bankacct-sel').value : null,
+      feeChequeNo: ((document.getElementById('adm-fee-mode').value) === 'Bank' ? ((document.getElementById('adm-fee-cheque') || {}).value || '').trim() : ''),
       feeTerm: document.getElementById('adm-fee-term').value,
       notes:   document.getElementById('adm-notes').value,
       photo:   _admPhotoData || null,
@@ -19622,6 +20167,7 @@ function openPaymentModal() {
   document.getElementById('pay-date').value = today();
   document.getElementById('pay-method').value = '';
   document.getElementById('pay-bankacct-wrap').style.display = 'none';
+  { const _c = document.getElementById('pay-cheque'); if (_c) _c.value = ''; const _w = document.getElementById('pay-cheque-wrap'); if (_w) _w.style.display = 'none'; }
   document.getElementById('payment-modal').classList.add('open');
 }
 
@@ -20430,7 +20976,7 @@ function savePayment() {
 
   // Strict approval: queue as pending — student balance, cash, GL, and SMS stay untouched until approved
   const _txEntry2 = pushTxEntry({
-    studentId: sid, term, amount, date: date || today(), ref: '', notes, method, bankAccountId,
+    studentId: sid, term, amount, date: date || today(), ref: '', notes, method, bankAccountId, chequeNo: ((method) === 'Bank' ? ((document.getElementById('pay-cheque') || {}).value || '').trim() : ''),
     type: 'payment', status: needsApproval ? 'pending' : 'approved', _sendSms: !!sendSms
   });
 
@@ -20448,6 +20994,7 @@ function savePayment() {
   saveDb();
   document.getElementById('pay-method').value = '';
   document.getElementById('pay-bankacct-wrap').style.display = 'none';
+  { const _c = document.getElementById('pay-cheque'); if (_c) _c.value = ''; const _w = document.getElementById('pay-cheque-wrap'); if (_w) _w.style.display = 'none'; }
   closeModal('payment-modal');
   renderPayments();
   try { updateWorkflowNavBadge(); } catch(e) {}
@@ -20641,7 +21188,7 @@ function saveEditedPayment() {
     const entry = pushTxEntry({
       studentId: sid, term: t,
       amount: Math.abs(diff),
-      date: today(), ref: '', method, bankAccountId,
+      date: today(), ref: '', method, bankAccountId, chequeNo: ((method) === 'Bank' ? ((document.getElementById('edit-pay-cheque') || {}).value || '').trim() : ''),
       notes: (diff > 0 ? 'Adjustment (added)' : 'Adjustment (reduced)') + (notes ? ' — ' + notes : ''),
       type: diff > 0 ? 'adjustment_add' : 'adjustment_sub',
       status: needsApproval ? 'pending' : 'approved',
@@ -20872,6 +21419,7 @@ function openRevenueModal(id) {
   if (rec && rec.mode === 'Bank' && rec.bankAccountId) document.getElementById('rev-bankacct-sel').value = rec.bankAccountId;
   document.getElementById('rev-desc').value = rec ? rec.desc : '';
   document.getElementById('rev-ref').value = rec ? (rec.ref || '') : '';
+  { const _c = document.getElementById('rev-cheque'); if (_c) _c.value = rec ? (rec.chequeNo || '') : ''; }
   document.getElementById('rev-term-sel').value = rec ? rec.term : TERMS[0];
   document.getElementById('rev-amount').value = rec ? rec.amount : '';
   document.getElementById('rev-notes').value = rec ? (rec.notes || '') : '';
@@ -20934,7 +21482,7 @@ function saveRevenue() {
       return;
     }
     Object.assign(rec, {
-      date, desc, ref: document.getElementById('rev-ref').value,
+      date, desc, ref: document.getElementById('rev-ref').value, chequeNo: ((mode) === 'Bank' ? ((document.getElementById('rev-cheque') || {}).value || '').trim() : ''),
       term: document.getElementById('rev-term-sel').value,
       cat, mode, bankAccountId, studentId,
       amount, notes: document.getElementById('rev-notes').value,
@@ -20960,7 +21508,7 @@ function saveRevenue() {
   const isPending = financeEntryNeedsApproval();
   db.revenue.push({
     id: newId,
-    date, desc, ref: document.getElementById('rev-ref').value,
+    date, desc, ref: document.getElementById('rev-ref').value, chequeNo: ((mode) === 'Bank' ? ((document.getElementById('rev-cheque') || {}).value || '').trim() : ''),
     term: document.getElementById('rev-term-sel').value,
     cat, mode, bankAccountId, studentId,
     amount, notes: document.getElementById('rev-notes').value,
@@ -22913,8 +23461,7 @@ async function _isLoadPriorYearComparison(curRevenue, curExpenses, curNet) {
     return;
   }
   try {
-    const snap = await fbDb.ref('nazareth_academy/' + prevKey).once('value');
-    const data = snap.val();
+    const data = await readYearCombined(prevKey);
     if (!data || !data.admissions) {
       box.innerHTML = `<div style="padding:12px 20px;font-size:12px;color:var(--muted)">ℹ Prior year (${yearKeyToDisplay(prevKey).long}) has no recorded data to compare against.</div>`;
       return;
@@ -31886,10 +32433,13 @@ function subjectPosition(studentId, cls, subjectId, term) {
   const classmates = (db.admissions || []).filter(x => x.cls === cls && ['Admitted','Continuing','Scholarship'].includes(x.status));
   const withScore = classmates.map(x => {
     const g = getGrade(x.id, subjectId, term);
-    return { id: x.id, score: g ? g.score : null };
-  }).filter(x => x.score !== null).sort((a,b) => b.score - a.score);
-  const idx = withScore.findIndex(x => x.id === studentId);
-  return idx === -1 ? null : idx + 1;
+    const v = g && g.score !== null && g.score !== undefined && g.score !== '' ? Number(g.score) : NaN;
+    return { id: x.id, score: v };
+  }).filter(x => Number.isFinite(x.score));
+  const me = withScore.find(x => x.id === studentId);
+  if (!me) return null;
+  // Equal scores share a position (90, 90, 85 → 1st, 1st, 3rd)
+  return 1 + withScore.filter(x => x.score > me.score + 1e-9).length;
 }
 
 function ordinal(n) {
@@ -32190,7 +32740,7 @@ function nurseryTableHtml(s, term) {
         ${i === 0 ? `<td rowspan="${skills.length}" style="text-align:left;vertical-align:middle">${cell(nurseryMarkKey(a.id), nurseryMarkKey(a.name))}</td>` : ''}
       </tr>`; }).join('');
   }).join('') || `<tr><td colspan="6" style="color:#9ca3af">No subjects assigned to ${esc(s.cls)} — add them in Academic → Subjects</td></tr>`;
-  return `<table class="kg-rc-table">
+  return `<table class="kg-rc-table no-h-scroll">
       <thead><tr>
         <th colspan="2" style="text-align:left">SUBJECT</th>
         <th style="text-align:center">SCORE</th>
@@ -32475,6 +33025,9 @@ function rcTraitSave() {
   toast('✅ Student traits saved');
 }
 
+/** A subject is weak when its score is below this percentage. */
+const WEAK_SUBJECT_PCT = 60;
+
 function renderKGReportCard(s, term, opts) {
   opts = opts || {};
   const isNursery = (s.cls === 'Nursery 1' || s.cls === 'Nursery 2');
@@ -32589,7 +33142,8 @@ function renderKGReportCard(s, term, opts) {
         ${isNursery ? '' : `<span><b>Overall Position:</b> ${overallPos !== null ? ordinal(overallPos) + ' out of ' + totalStudents : '<span class="kg-rc-dots"></span>'}</span>`}
       </div>
 
-      ${isNursery ? nurseryTableHtml(s, term) : `<table class="kg-rc-table">
+      ${isNursery ? nurseryTableHtml(s, term) : `<table class="kg-rc-table kg-rc-fixed no-h-scroll">
+        <colgroup><col style="width:${feedCats.length ? 24 : 30}%">${'<col>'.repeat(3 + feedCats.length)}<col style="width:9%"><col style="width:7%"><col style="width:13%"></colgroup>
         <thead>
           <tr>
             ${isNursery
@@ -33794,9 +34348,11 @@ function gradeFieldSaved(g, f) {
   return g[f] !== undefined && g[f] !== null && Number(g[f]) !== 0;
 }
 function logGradeChange(e) {
+  const entry = Object.assign({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(),
+    by: currentUser ? currentUser.username : '', role: currentUser ? currentUser.role : '' }, e);
   if (!Array.isArray(db.gradeAudit)) db.gradeAudit = [];
-  db.gradeAudit.push(Object.assign({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(),
-    by: currentUser ? currentUser.username : '', role: currentUser ? currentUser.role : '' }, e));
+  if (appendGradeAuditRemote(entry)) { if (_logsLoaded.gradeAudit) db.gradeAudit.push(entry); return; } // its own area: appended directly, loaded on demand
+  db.gradeAudit.push(entry);
   if (db.gradeAudit.length > 5000) db.gradeAudit = db.gradeAudit.slice(-5000);
 }
 function _gradeLockRefuse(what) {
@@ -34125,6 +34681,11 @@ function geBulkDeleteRun() {
 
 // ── Change log of saved grades ──
 function openGradeAuditModal() {
+  if (_areas.logs && !_logsLoaded.gradeAudit) {
+    toast('⏳ Loading the change history…');
+    loadLog('gradeAudit').then(() => openGradeAuditModal()).catch(e => toast('⚠ Could not load the change history: ' + ((e && e.message) || e), 'error'));
+    return;
+  }
   let ov = document.getElementById('grade-audit-modal');
   if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'grade-audit-modal'; document.body.appendChild(ov); }
   const list = (Array.isArray(db.gradeAudit) ? db.gradeAudit : []).slice().reverse().slice(0, 500);
@@ -36208,6 +36769,7 @@ function renderStaffBirthdayBannerHtml() {
 function getUpcomingNotifications() {
   const items = [];
   try { attendanceAlertNotifications().forEach(n => items.push(n)); } catch (e) { console.warn('attendance alerts', e); }
+  try { rcRemarkNotifications().forEach(n => items.push(n)); } catch (e) { console.warn('report card remark alerts', e); }
   const weeklyTop = getWeeklyTopUserNotification();
   if (weeklyTop) items.push(weeklyTop);
   getSkillSubmissionNotifications().forEach(n => items.push(n));
@@ -38328,7 +38890,11 @@ const ATT_RULES_DEFAULT = {
   studentAlert: true, staffAlert: true, hours: 18,
   recipientUsers: [], recipientRoles: [],
   allowBackfill: true, backfillDays: 1,
-  editRoles: ['Admin', 'Headteacher', 'Bursar'], editUsers: []
+  editRoles: ['Admin', 'Headteacher', 'Bursar'], editUsers: [],
+  rcRemarkAlert: true, rcRemarkDays: 2,
+  // strong clock-in reminder (pop-up for the staff member themselves)
+  clockPopup: true, clockPopupFrom: '06:30', clockPopupUntil: '15:00', clockPopupEvery: 15,
+  clockSound: true, clockDesktop: true, clockMissedPopup: true
 };
 function attRules() {
   const r = (db.attendanceRules && typeof db.attendanceRules === 'object') ? db.attendanceRules : {};
@@ -38336,6 +38902,10 @@ function attRules() {
   ['recipientUsers', 'recipientRoles', 'editRoles', 'editUsers'].forEach(k => { if (!Array.isArray(o[k])) o[k] = ATT_RULES_DEFAULT[k].slice(); });
   o.hours = Math.max(1, Number(o.hours) || 18);
   o.backfillDays = Math.max(0, Math.min(10, Number(o.backfillDays) || 0));
+  o.rcRemarkDays = Math.max(0, Math.min(15, Number.isFinite(Number(o.rcRemarkDays)) ? Number(o.rcRemarkDays) : 2));
+  o.clockPopupEvery = Math.max(5, Math.min(120, Number(o.clockPopupEvery) || 15));
+  if (!/^\d{2}:\d{2}$/.test(String(o.clockPopupFrom))) o.clockPopupFrom = '06:30';
+  if (!/^\d{2}:\d{2}$/.test(String(o.clockPopupUntil))) o.clockPopupUntil = '15:00';
   return o;
 }
 function _meU() { return String((currentUser && currentUser.username) || '').toLowerCase(); }
@@ -38436,6 +39006,7 @@ function attendanceAlertNotifications() {
   });
 }
 function renderAttendanceAlertStrip() {
+  try { renderRcRemarkStrip(); } catch (e) { console.warn('rc remark strip', e); }
   let el = document.getElementById('att-alert-strip');
   if (!el) {
     const content = document.querySelector('.content'); if (!content) return;
@@ -38468,6 +39039,125 @@ function renderAttendanceAlertStrip() {
     <div style="flex:1">${parts.map(p => `<div>${p}</div>`).join('')}
       <div style="font-size:10.5px;opacity:.85">Overdue more than ${attRules().hours} hours · this reminder stays until it's done</div></div>
   </div>`;
+}
+// ══════════════ REPORT CARD REMARKS NOT COMPLETED — flagged before vacation day ══════════════
+/** The term whose report cards are due: from N school days before its vacation day until the next term starts. */
+function rcRemarkDueTerm() {
+  const r = attRules();
+  if (!r.rcRemarkAlert) return null;
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const td = today();
+  // the latest term that has ended or is ending, and whose next term hasn't started
+  const list = TERMS.map(t => ({ t, ...(terms[t] || {}) })).filter(x => x.start && x.end && x.start <= td).sort((a, b) => a.end.localeCompare(b.end));
+  const cur = list[list.length - 1];
+  if (!cur) return null;
+  const nextStart = TERMS.map(t => (terms[t] || {}).start).filter(d => d && d > cur.end).sort()[0];
+  if (nextStart && td >= nextStart) return null;
+  // the school day that is N school days before vacation day
+  let from = cur.end, n = r.rcRemarkDays;
+  const d = new Date(cur.end + 'T00:00:00');
+  while (n > 0 && _isoDay(d) > cur.start) { d.setDate(d.getDate() - 1); if (isSchoolDay(_isoDay(d))) { from = _isoDay(d); n--; } }
+  if (td < from) return null;
+  return { term: cur.t, vacation: cur.end, from };
+}
+/** Per class: who is missing which remark. */
+function rcRemarkGaps() {
+  const due = rcRemarkDueTerm();
+  if (!due) return { due: null, classes: [] };
+  const term = due.term, traits = rcTraitParams();
+  const byCls = {};
+  (db.admissions || []).forEach(s => {
+    if (!s || !ENROLLED_STATUSES.includes(s.status) || !s.cls || !classHasReportCard(s.cls)) return;
+    const k = s.id + '|' + term;
+    const c = byCls[s.cls] = byCls[s.cls] || { cls: s.cls, students: 0, ct: [], traits: [], ht: [] };
+    c.students++;
+    if (!String((db.ctComments || {})[k] || '').trim()) c.ct.push(s.name);
+    if (traits.some(p => !rcTraitValue(s.id, term, p.key))) c.traits.push(s.name);
+    if (!String((db.htComments || {})[k] || '').trim()) c.ht.push(s.name);
+  });
+  const order = c => { const i = CLASSES.indexOf(c); return i < 0 ? 999 : i; };
+  return { due, classes: Object.values(byCls).filter(c => c.ct.length || c.traits.length || c.ht.length).sort((a, b) => order(a.cls) - order(b.cls)) };
+}
+/** What this user must be told: class teachers their class (teacher's part), headteacher the headteacher's part, Admin & chosen people all. */
+function myRcRemarkGaps() {
+  if (!currentUser) return { due: null, classes: [] };
+  const g = rcRemarkGaps();
+  if (!g.due) return g;
+  const me = _meU(), role = currentUser.role, boss = isAttAlertRecipient();
+  const isHT = role === 'Headteacher';
+  const classes = g.classes.map(c => {
+    const mineCls = _classTeacherUsers(c.cls).includes(me) || (lockedClassFor && lockedClassFor() === c.cls && ['Teacher', 'Class Teacher'].includes(role));
+    const x = { cls: c.cls, students: c.students, ct: [], traits: [], ht: [], own: mineCls };
+    if (boss || mineCls) { x.ct = c.ct; x.traits = c.traits; }
+    if (boss || isHT) x.ht = c.ht;
+    return x;
+  }).filter(c => c.ct.length || c.traits.length || c.ht.length);
+  return { due: g.due, classes };
+}
+function rcRemarkGo(cls, term) {
+  try { closeModal('rc-remark-modal'); } catch (e) {}
+  navigate('reportcard');
+  setTimeout(() => { try { if (window.rcTerm) window.rcTerm(term); if (window.rcClass) window.rcClass(cls); } catch (e) {} }, 50);
+}
+function renderRcRemarkStrip() {
+  let el = document.getElementById('rc-remark-strip');
+  if (!el) {
+    const content = document.querySelector('.content'); if (!content) return;
+    el = document.createElement('div'); el.id = 'rc-remark-strip';
+    const att = document.getElementById('att-alert-strip');
+    content.insertBefore(el, att ? att.nextSibling : content.firstChild);
+  }
+  const g = myRcRemarkGaps();
+  if (!g.due || !g.classes.length) { el.innerHTML = ''; el.style.display = 'none'; return; }
+  const vd = new Date(g.due.vacation + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+  const left = today() <= g.due.vacation ? (today() === g.due.vacation ? 'vacation day is today' : 'vacation day ' + vd) : 'vacation day was ' + vd;
+  const lk = 'style="color:#fff;text-decoration:underline;cursor:pointer;font-weight:600"';
+  const parts = g.classes.slice(0, 8).map(c => {
+    const bits = [];
+    if (c.ct.length) bits.push(c.ct.length + ' teacher\'s remark' + (c.ct.length > 1 ? 's' : ''));
+    if (c.traits.length) bits.push(c.traits.length + ' attitude/conduct/interest');
+    if (c.ht.length) bits.push(c.ht.length + ' headteacher\'s remark' + (c.ht.length > 1 ? 's' : ''));
+    return `<a ${lk} onclick="rcRemarkGo('${jsq(c.cls)}','${jsq(g.due.term)}')">${esc(c.cls)}</a> <span style="opacity:.9">(${bits.join(', ')})</span>`;
+  });
+  const total = g.classes.reduce((a, c) => a + new Set(c.ct.concat(c.traits, c.ht)).size, 0);
+  el.style.display = '';
+  el.innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--red);color:#fff;font-size:12.5px;line-height:1.7">
+    <span style="font-size:18px">📝</span>
+    <div style="flex:1"><div><b>${total} report card${total !== 1 ? 's' : ''} with remarks not completed</b> — ${esc(g.due.term)}, ${left}: ${parts.join(' · ')}${g.classes.length > 8 ? ' · …' : ''}
+      <button class="btn btn-sm" style="margin-left:6px;background:#fff;color:var(--red)" onclick="openRcRemarkList()">See all</button></div>
+      <div style="font-size:10.5px;opacity:.85">Complete them before vacation day · this reminder stays until it's done</div></div>
+  </div>`;
+}
+function openRcRemarkList() {
+  const g = myRcRemarkGaps();
+  let ov = document.getElementById('rc-remark-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'rc-remark-modal'; document.body.appendChild(ov); }
+  const names = (label, arr) => arr.length ? `<div style="font-size:11.5px;margin-top:4px"><b>${label} (${arr.length}):</b> <span style="color:var(--muted)">${arr.map(esc).join(', ')}</span></div>` : '';
+  ov.innerHTML = `<div class="modal" style="width:min(680px,96vw);max-height:90vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">📝 Report card remarks not completed${g.due ? ' — ' + esc(g.due.term) : ''}</span><button class="modal-close" onclick="closeModal('rc-remark-modal')">✕</button></div>
+    <div style="padding:6px 18px 16px;overflow:auto">
+      ${g.due ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Vacation day: ${new Date(g.due.vacation + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}. Click a class to open its report cards.</div>` : ''}
+      ${g.classes.length ? g.classes.map(c => `<div style="padding:9px 11px;border:1px solid var(--border);border-radius:8px;margin-bottom:7px">
+        <div style="display:flex;align-items:center;gap:8px"><a style="font-weight:700;color:var(--navy);cursor:pointer;text-decoration:underline;flex:1" onclick="rcRemarkGo('${jsq(c.cls)}','${jsq(g.due.term)}')">${esc(c.cls)}</a>
+          <span style="font-size:11px;color:var(--muted)">${c.students} student${c.students !== 1 ? 's' : ''}</span>
+          <button class="btn btn-sm btn-gold" onclick="rcRemarkGo('${jsq(c.cls)}','${jsq(g.due.term)}')">Open report cards</button></div>
+        ${names('Teacher\'s remark missing', c.ct)}${names('Attitude / Conduct / Interest missing', c.traits)}${names('Headteacher\'s remark missing', c.ht)}
+      </div>`).join('') : '<div style="padding:20px;text-align:center;color:var(--green)">✔ All remarks are complete</div>'}
+    </div></div>`;
+  ov.classList.add('open');
+}
+function rcRemarkNotifications() {
+  const g = myRcRemarkGaps();
+  if (!g.due) return [];
+  return g.classes.map(c => {
+    const n = new Set(c.ct.concat(c.traits, c.ht)).size;
+    return {
+      icon: '📝', title: esc(c.cls) + ': ' + n + ' report card' + (n !== 1 ? 's' : '') + ' with remarks not completed',
+      plainTitle: c.cls + ' report card remarks not completed',
+      whenText: g.due.term + ' · vacation day ' + g.due.vacation,
+      date: g.due.vacation, daysUntil: -1, urgent: true, attAlert: true, page: 'reportcard'
+    };
+  });
 }
 function jsq(v) { return String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
 /** Click on an overdue-attendance alert: open the right page on the right class / date. */
@@ -38525,8 +39215,110 @@ function openAttAlertList(only) {
     </div></div>`;
   ov.classList.add('open');
 }
+// ══════════════ STRONG CLOCK-IN REMINDER (pop-up, sound, device notification) ══════════════
+function myEmployeeRecord() {
+  const me = _meU(); if (!me) return null;
+  return (db.employees || []).find(e => e && e.status === 'Active' && e.username && String(e.username).toLowerCase() === me) || null;
+}
+/** What the signed-in staff member still has to do: today's clock-in and/or missed earlier days. */
+function myClockInDue() {
+  const r = attRules(), emp = myEmployeeRecord();
+  if (!emp || !r.staffAlert) return null;
+  const d = today(), now = new Date(), hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const rec = ((db.staffAttendance || {})[d] || {})[emp.id];
+  const joined = emp.hrDateJoined || emp.hireDate || emp.dateJoined || '';
+  const onLeaveToday = (db.staffLeave || []).some(l => l && l.empId === emp.id && String(l.status || '').toLowerCase() === 'approved' && l.startDate <= d && l.endDate >= d);
+  const todayDue = r.clockPopup && isSchoolDay(d) && _inSomeTerm(d) && !(rec && (rec.in || rec.status)) && !onLeaveToday &&
+    !(joined && d < joined) && hm >= r.clockPopupFrom && hm < r.clockPopupUntil;
+  const missed = r.clockMissedPopup ? myAttendanceAlerts().filter(x => x.kind === 'staff' && x.empId === emp.id).map(x => x.date).sort() : [];
+  if (!todayDue && !missed.length) return null;
+  return { emp, todayDue, missed };
+}
+function _clockBeep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ctx = new AC(), t0 = ctx.currentTime;
+    [0, 0.35, 0.7].forEach(off => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, t0 + off); g.gain.exponentialRampToValueAtTime(0.25, t0 + off + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.25);
+      o.connect(g); g.connect(ctx.destination); o.start(t0 + off); o.stop(t0 + off + 0.27);
+    });
+    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 1500);
+  } catch (e) {}
+}
+function _clockSnoozeKey() { return 'nazareth_clock_snooze_' + _meU() + '_' + today(); }
+function clockReminderSnooze() {
+  try { localStorage.setItem(_clockSnoozeKey(), String(Date.now() + attRules().clockPopupEvery * 60000)); } catch (e) {}
+  closeModal('clock-remind-modal');
+}
+async function clockReminderClockIn() {
+  const due = myClockInDue(); if (!due) { closeModal('clock-remind-modal'); return; }
+  await staffClockIn(due.emp.id);
+  const rec = ((db.staffAttendance || {})[today()] || {})[due.emp.id];
+  if (rec && rec.in) { closeModal('clock-remind-modal'); try { renderAttendanceAlertStrip(); } catch (e) {} setTimeout(checkClockInReminder, 500); }
+}
+function showClockInReminder(due, force) {
+  const r = attRules();
+  let ov = document.getElementById('clock-remind-modal');
+  const wasOpen = ov && ov.classList.contains('open');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'clock-remind-modal'; document.body.appendChild(ov); }
+  const dl = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+  const canFill = backfillDatesAllowed();
+  const nowT = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  ov.innerHTML = `<div class="modal" style="width:min(460px,94vw);border:3px solid var(--red);box-shadow:0 0 0 6px rgba(192,57,43,.18),0 20px 60px rgba(0,0,0,.35);animation:clockPulse 1.2s ease-in-out 3">
+    <div style="background:var(--red);color:#fff;padding:18px 20px;text-align:center;border-radius:6px 6px 0 0">
+      <div style="font-size:40px;line-height:1">⏰</div>
+      <div style="font-size:19px;font-weight:800;margin-top:6px">${due.todayDue ? 'You haven\'t clocked in today' : 'Missed clock-in' + (due.missed.length > 1 ? 's' : '')}</div>
+      <div style="font-size:12px;opacity:.9;margin-top:2px">${esc(due.emp.name)} · ${dl(today())} · ${nowT}</div>
+    </div>
+    <div style="padding:16px 20px">
+      ${due.todayDue ? `<button class="btn btn-primary" style="width:100%;font-size:16px;padding:13px;background:var(--green);border-color:var(--green)" onclick="clockReminderClockIn()">🕘 Clock in now</button>` : ''}
+      ${due.missed.length ? `<div style="margin-top:${due.todayDue ? 14 : 0}px;font-size:12.5px;font-weight:700;color:var(--red)">Not clocked in on ${due.missed.length} earlier day${due.missed.length > 1 ? 's' : ''}:</div>
+        <div style="max-height:150px;overflow:auto;margin-top:4px">${due.missed.slice(-10).reverse().map(d => `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);font-size:12.5px">
+          <span style="flex:1">${dl(d)}</span>
+          ${canFill.includes(d) ? `<button class="btn btn-sm btn-gold" onclick="closeModal('clock-remind-modal');attAlertGo('staff','${jsq(due.emp.id)}','${d}')">Fill in</button>` : '<span style="font-size:11px;color:var(--muted)">ask Admin to correct</span>'}
+        </div>`).join('')}</div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:8px">
+        <span style="font-size:11px;color:var(--muted)">This reminder comes back until it's done</span>
+        <button class="btn btn-outline btn-sm" onclick="clockReminderSnooze()">Remind me in ${r.clockPopupEvery} min</button>
+      </div>
+    </div></div>`;
+  ov.classList.add('open');
+  if (!wasOpen) {
+    if (r.clockSound) _clockBeep();
+    if (r.clockDesktop) {
+      try {
+        if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || force)) {
+          const nt = new Notification('⏰ ' + (due.todayDue ? 'You haven\'t clocked in today' : 'Missed clock-in'), {
+            body: due.todayDue ? 'Open the school portal and clock in now.' : 'You missed clocking in on ' + due.missed.length + ' day(s).', tag: 'nazareth-clock-in', requireInteraction: true });
+          nt.onclick = () => { try { window.focus(); nt.close(); } catch (e) {} };
+        } else if ('Notification' in window && Notification.permission === 'default') {
+          Notification.requestPermission();
+        }
+      } catch (e) {}
+    }
+  }
+}
+/** Runs on login, on every page change and every minute: shows the pop-up when due and not snoozed. */
+function checkClockInReminder() {
+  if (!currentUser) return;
+  const due = myClockInDue();
+  const ov = document.getElementById('clock-remind-modal');
+  if (!due) { if (ov && ov.classList.contains('open')) closeModal('clock-remind-modal'); return; }
+  let until = 0; try { until = Number(localStorage.getItem(_clockSnoozeKey()) || 0); } catch (e) {}
+  if (Date.now() < until) return;
+  if (ov && ov.classList.contains('open')) return;
+  showClockInReminder(due);
+}
+(function startClockInReminderTimer() {
+  if (window._clockRemindTimer) return;
+  window._clockRemindTimer = setInterval(() => { try { checkClockInReminder(); } catch (e) {} }, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { checkClockInReminder(); } catch (e) {} } });
+})();
 function checkAttendanceAlertToast() {
   try { renderAttendanceAlertStrip(); } catch (e) {}
+  try { checkClockInReminder(); } catch (e) {}
   const n = myAttendanceAlerts();
   if (!n.length) return;
   // Reminds at every check (each login and every 5 minutes) until it's done — at most once per 30 minutes
@@ -38607,7 +39399,25 @@ function openAttendanceRulesSetup() {
         <div style="max-height:130px;overflow:auto">${chips('ar-ru', users, r.recipientUsers, ulabel)}</div>
       </div>
       <div style="${box}">
+        <div style="font-weight:700;color:var(--navy);margin-bottom:6px">📝 Report card remarks</div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500"><input type="checkbox" id="ar-rc" ${r.rcRemarkAlert ? 'checked' : ''}> Flag report cards whose remarks aren't completed before vacation day</label>
+        <div class="form-group" style="margin-top:6px"><label>Start flagging this many school days before vacation day</label><input type="number" id="ar-rcd" min="0" max="15" value="${r.rcRemarkDays}" style="width:90px"></div>
+        <div style="font-size:11.5px;color:var(--muted)">Checks the class teacher's remark, Attitude / Conduct / Interest and the headteacher's remark on every report card. Class teachers see their own class, the headteacher sees the headteacher's remarks, and Admin (plus the people notified above) see everything. The flag stays until the remarks are done or the next term begins.</div>
+      </div>
+      <div style="${box}">
         <div style="font-weight:700;color:var(--navy);margin-bottom:6px">🕘 Staff clock-in</div>
+        <div style="border:1px solid rgba(192,57,43,.35);background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:10px">
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:700;color:var(--red)"><input type="checkbox" id="ar-cp" ${r.clockPopup ? 'checked' : ''}> 🚨 Strong reminder — pop-up when a staff member opens the portal without clocking in today</label>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">
+            <div class="form-group"><label>Remind from</label><input type="time" id="ar-cpf" value="${esc(r.clockPopupFrom)}" style="width:110px"></div>
+            <div class="form-group"><label>Stop reminding at</label><input type="time" id="ar-cpu" value="${esc(r.clockPopupUntil)}" style="width:110px"></div>
+            <div class="form-group"><label>Pop up again every (minutes)</label><input type="number" id="ar-cpe" min="5" max="120" value="${r.clockPopupEvery}" style="width:90px"></div>
+          </div>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500"><input type="checkbox" id="ar-cs" ${r.clockSound ? 'checked' : ''}> Play an alert sound with the pop-up</label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500;margin-top:3px"><input type="checkbox" id="ar-cd" ${r.clockDesktop ? 'checked' : ''}> Also show a computer / phone notification (when the browser allows it)</label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500;margin-top:3px"><input type="checkbox" id="ar-cm" ${r.clockMissedPopup ? 'checked' : ''}> Also pop up for missed clock-ins on earlier days</label>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px">Shown only to the staff member who hasn't clocked in, on school days, between the times above. Not shown on holidays or to staff on approved leave or permission. "Remind me later" hides it for the number of minutes above.</div>
+        </div>
         <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:500"><input type="checkbox" id="ar-bf" ${r.allowBackfill ? 'checked' : ''}> Teachers may fill in a missed clock-in for a previous school day</label>
         <div class="form-group" style="margin-top:6px"><label>How many school days back</label><input type="number" id="ar-bfd" min="1" max="10" value="${r.backfillDays || 1}" style="width:90px"></div>
         <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">They enter the time they actually arrived (and left). It's marked "filled in later". A clock-in that's already entered can <b>never</b> be changed by teachers.</div>
@@ -38633,8 +39443,14 @@ function saveAttendanceRules() {
     hours: Math.max(1, num('ar-hours') || 18),
     recipientRoles: pick('ar-rr'), recipientUsers: pick('ar-ru'),
     allowBackfill: ck('ar-bf'), backfillDays: Math.max(1, Math.min(10, num('ar-bfd') || 1)),
-    editRoles, editUsers: pick('ar-eu')
+    editRoles, editUsers: pick('ar-eu'),
+    rcRemarkAlert: ck('ar-rc'), rcRemarkDays: Math.max(0, Math.min(15, Number.isFinite(num('ar-rcd')) ? num('ar-rcd') : 2)),
+    clockPopup: ck('ar-cp'), clockPopupFrom: (document.getElementById('ar-cpf') || {}).value || '06:30',
+    clockPopupUntil: (document.getElementById('ar-cpu') || {}).value || '15:00',
+    clockPopupEvery: Math.max(5, Math.min(120, num('ar-cpe') || 15)),
+    clockSound: ck('ar-cs'), clockDesktop: ck('ar-cd'), clockMissedPopup: ck('ar-cm')
   };
+  if (db.attendanceRules.clockDesktop) { try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
   saveDb();
   closeModal('att-rules-modal');
   try { renderNotifBell(); } catch (e) {}
@@ -48209,7 +49025,9 @@ function sprBuildRoster(term, clsFilter, searchQ) {
       return { id: sub.id, name: sub.name, score: g && g.score != null ? Number(g.score) : null };
     });
     const graded = subs.filter(x => x.score != null);
-    const weakest = graded.length ? graded.slice().sort((a, b) => a.score - b.score)[0] : null;
+    // A subject is WEAK only when its score is below WEAK_SUBJECT_PCT (60%); "weakest" is the lowest of those.
+    const weakSubs = graded.filter(x => x.score < WEAK_SUBJECT_PCT).sort((a, b) => a.score - b.score);
+    const weakest = weakSubs.length ? weakSubs[0] : null;
     const strongest = graded.length ? graded.slice().sort((a, b) => b.score - a.score)[0] : null;
     // Term trend
     const trend = (typeof TERMS !== 'undefined' ? TERMS : []).map(t => ({
@@ -48218,7 +49036,7 @@ function sprBuildRoster(term, clsFilter, searchQ) {
     return {
       student: s,
       avg: avg != null ? Math.round(avg * 10) / 10 : null,
-      att, skills, band, subs, weakest, strongest, trend,
+      att, skills, band, subs, weakest, weakSubs, strongest, trend,
       gradedCount: graded.length,
       subjectCount: subs.length
     };
@@ -48236,7 +49054,7 @@ function sprBuildRoster(term, clsFilter, searchQ) {
 }
 
 function sprExportCsv(roster, term, clsFilter) {
-  const headers = ['Rank', 'Student ID', 'Name', 'Class', 'Status', 'Average %', 'Band', 'Attendance %', 'Skills avg', 'Subjects graded', 'Weakest subject', 'Weakest score', 'Strongest subject', 'Strongest score'];
+  const headers = ['Rank', 'Student ID', 'Name', 'Class', 'Status', 'Average %', 'Band', 'Attendance %', 'Skills avg', 'Subjects graded', 'Weakest subject (below 60%)', 'Weakest score', 'Strongest subject', 'Strongest score'];
   const lines = [headers.join(',')];
   roster.forEach((r, i) => {
     const row = [
@@ -48933,7 +49751,9 @@ function renderStudentPerformance() {
         <td style="text-align:right">${r.att.rate != null ? r.att.rate + '%' : '—'}</td>
         <td style="text-align:right">${r.skills != null ? r.skills : '—'}</td>
         <td style="text-align:right">${r.gradedCount}/${r.subjectCount}</td>
-        <td style="font-size:12px;color:var(--muted)">${r.weakest ? esc(r.weakest.name) + ' (' + r.weakest.score + '%)' : '—'}</td>
+        <td style="font-size:12px">${r.weakest
+          ? `<span style="color:var(--red);font-weight:600">${esc(r.weakest.name)} (${r.weakest.score}%)</span>${r.weakSubs.length > 1 ? `<span style="color:var(--muted)" title="${esc(r.weakSubs.slice(1).map(w => w.name + ' ' + w.score + '%').join(', '))}"> +${r.weakSubs.length - 1} more</span>` : ''}`
+          : (r.gradedCount ? '<span style="color:var(--green)">None below ' + WEAK_SUBJECT_PCT + '%</span>' : '<span style="color:var(--muted)">—</span>')}</td>
       </tr>`;
     }).join('');
 
@@ -48989,7 +49809,7 @@ function renderStudentPerformance() {
                 <div class="sr-stat-card"><div class="sr-stat-value">${focus.att.rate != null ? focus.att.rate + '%' : '—'}</div><div class="sr-stat-label">Attendance</div></div>
                 <div class="sr-stat-card"><div class="sr-stat-value">${focus.skills != null ? focus.skills : '—'}</div><div class="sr-stat-label">Skills avg (1–4)</div></div>
                 <div class="sr-stat-card"><div class="sr-stat-value">${focus.gradedCount}/${focus.subjectCount}</div><div class="sr-stat-label">Subjects graded</div></div>
-                <div class="sr-stat-card"><div class="sr-stat-value">${focus.weakest ? esc(focus.weakest.score) + '%' : '—'}</div><div class="sr-stat-label">Weakest: ${focus.weakest ? esc(focus.weakest.name) : '—'}</div></div>
+                <div class="sr-stat-card"><div class="sr-stat-value" style="color:${focus.weakest ? 'var(--red)' : 'var(--green)'}">${focus.weakest ? esc(focus.weakest.score) + '%' : (focus.gradedCount ? '✓' : '—')}</div><div class="sr-stat-label">${focus.weakest ? 'Weak (below ' + WEAK_SUBJECT_PCT + '%): ' + esc(focus.weakSubs.map(w => w.name).join(', ')) : 'No subject below ' + WEAK_SUBJECT_PCT + '%'}</div></div>
                 <div class="sr-stat-card"><div class="sr-stat-value">${focus.strongest ? esc(focus.strongest.score) + '%' : '—'}</div><div class="sr-stat-label">Strongest: ${focus.strongest ? esc(focus.strongest.name) : '—'}</div></div>
               </div>
               <div class="sr-chart-title">Term trend</div>
@@ -49156,7 +49976,7 @@ function renderStudentPerformance() {
                 <th>#</th><th>Student</th><th>Class</th>
                 <th style="text-align:right">Average</th><th>Band</th>
                 <th style="text-align:right">Att.</th><th style="text-align:right">Skills</th>
-                <th style="text-align:right">Graded</th><th>Weakest</th>
+                <th style="text-align:right">Graded</th><th title="Lowest subject below ${WEAK_SUBJECT_PCT}% — a subject counts as weak only when its score is below ${WEAK_SUBJECT_PCT}%">Weakest (&lt;${WEAK_SUBJECT_PCT}%)</th>
               </tr></thead>
               <tbody>${rankRows || '<tr><td colspan="9"><div class="spr-empty"><div class="spr-empty-icon">🔎</div><h4>No matches</h4><p>Try clearing band filters or changing term/class.</p></div></td></tr>'}</tbody>
             </table>
@@ -49917,8 +50737,7 @@ async function _elLoadPriorYearsExpenses() {
   if (fbDb) {
     for (const yearKey of priorYears) {
       try {
-        const snap = await fbDb.ref('nazareth_academy/' + yearKey).once('value');
-        const data = snap.val();
+        const data = await readYearCombined(yearKey);
         if (data && Array.isArray(data.expenses)) {
           data.expenses.forEach(e => { if (e.status !== 'pending') all.push(e); });
         }
@@ -52681,6 +53500,7 @@ function upsertStaffHrRecord(empId, fields) {
   if (!Array.isArray(db.staffHrRecords)) db.staffHrRecords = [];
   const idx = db.staffHrRecords.findIndex(r => r && staffHrKey(r.empId) === id);
   const row = Object.assign({}, fields, { empId: id });
+  { const emp = (db.employees || []).find(e => e && String(e.id) === id); if (emp && emp.username) row.username = String(emp.username).toLowerCase(); }
   if (idx >= 0) db.staffHrRecords[idx] = Object.assign({}, db.staffHrRecords[idx], row);
   else db.staffHrRecords.push(row);
   // Keep legacy map in sync for any old readers
@@ -53157,7 +53977,7 @@ function logUsage(type, uniqueKey) {
     db.usageLog[user][date][type] = (db.usageLog[user][date][type] || 0) + 1;
 
     if (!fbDb) return;
-    const path = `${window.FB_PATH}/usageLog/${user}/${date}/${type}`;
+    const path = (_areas.logs ? logsRoot() : window.FB_PATH) + `/usageLog/${user}/${date}/${type}`;
     _usagePending[path] = (_usagePending[path] || 0) + 1;
     if (!_usageFlushTimer) _usageFlushTimer = setTimeout(flushUsageLog, USAGE_FLUSH_MS);
   } catch (e) { console.warn('logUsage failed:', e); }
@@ -56206,15 +57026,15 @@ function renderBankAccount() {
 
   (db.revenue || []).forEach(r => {
     if (r.mode !== 'Bank' || !isPostedFin(r) || !inAcct(r.bankAccountId)) return;
-    rows.push({ date: r.date, desc: r.desc, ref: r.ref, amount: r.amount || 0, direction: 'in', source: 'revenue', sourceLabel: 'Revenue', notes: r.notes, bankAccountId: acctOf(r.bankAccountId) });
+    rows.push({ date: r.date, desc: r.desc, ref: chequeRefText(r), chequeNo: r.chequeNo || '', amount: r.amount || 0, direction: 'in', source: 'revenue', sourceLabel: 'Revenue', notes: r.notes, bankAccountId: acctOf(r.bankAccountId) });
   });
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || expenseCashPart(e) <= 0) return;
-    rows.push({ date: e.date, desc: e.desc + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: chequeRefText(e), amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
+    rows.push({ date: e.date, desc: e.desc + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: chequeRefText(e), chequeNo: e.chequeNo || '', amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
   });
   (db.statutoryPayments || []).forEach(sp => {
     if (!sp || sp.mode !== 'Bank' || sp.status === 'pending' || !inAcct(sp.bankAccountId)) return;
-    rows.push({ date: sp.date, desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT') + (sp.period ? ' — ' + sp.period : ''), ref: sp.chequeNo ? 'Chq ' + sp.chequeNo : (sp.ref || ''), amount: Number(sp.amount) || 0, direction: 'out', source: 'expense', sourceLabel: 'Statutory', notes: sp.notes || '', bankAccountId: acctOf(sp.bankAccountId) });
+    rows.push({ date: sp.date, desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT') + (sp.period ? ' — ' + sp.period : ''), ref: chequeRefText(sp), chequeNo: sp.chequeNo || '', amount: Number(sp.amount) || 0, direction: 'out', source: 'expense', sourceLabel: 'Statutory', notes: sp.notes || '', bankAccountId: acctOf(sp.bankAccountId) });
   });
   const _voided = feeTxVoidedByClearIds();
   (db.txHistory || []).forEach(tx => {
@@ -56222,15 +57042,15 @@ function renderBankAccount() {
     const s = (db.admissions || []).find(a => a.id === tx.studentId);
     const isReversal = tx.type === 'adjustment_sub' || tx.type === 'clear';
     const label = tx.type === 'payment' ? 'fee payment' : tx.type === 'clear' ? 'payments cleared' : (isReversal ? 'fee adjustment (−)' : 'fee adjustment (+)');
-    rows.push({ date: tx.date, desc: (s ? s.name : tx.studentId) + ' — ' + label + ' (' + tx.term + ')', ref: tx.ref, amount: tx.amount || 0, direction: isReversal ? 'out' : 'in', source: 'fee', sourceLabel: 'Fee Payment', notes: tx.notes, bankAccountId: acctOf(tx.bankAccountId) });
+    rows.push({ date: tx.date, desc: (s ? s.name : tx.studentId) + ' — ' + label + ' (' + tx.term + ')', ref: chequeRefText(tx), chequeNo: tx.chequeNo || '', amount: tx.amount || 0, direction: isReversal ? 'out' : 'in', source: 'fee', sourceLabel: 'Fee Payment', notes: tx.notes, bankAccountId: acctOf(tx.bankAccountId) });
   });
   (db.admissions || []).forEach(s => {
     if (!s.fee || s.feeMode !== 'Bank' || !inAcct(s.feeBankAccountId)) return;
-    rows.push({ date: s.createdDate || s.appdate, desc: s.name + ' — admission fee', ref: '', amount: s.fee, direction: 'in', source: 'admissionfee', sourceLabel: 'Admission Fee', notes: '', bankAccountId: acctOf(s.feeBankAccountId) });
+    rows.push({ date: s.createdDate || s.appdate, desc: s.name + ' — admission fee', ref: chequeRefText({ chequeNo: s.feeChequeNo }), chequeNo: s.feeChequeNo || '', amount: s.fee, direction: 'in', source: 'admissionfee', sourceLabel: 'Admission Fee', notes: '', bankAccountId: acctOf(s.feeBankAccountId) });
   });
   (db.bankLedger || []).forEach(b => {
     if (!inAcct(b.bankAccountId)) return;
-    rows.push({ id: b.id, date: b.date, desc: b.desc, ref: b.ref, amount: b.amount || 0, direction: b.direction, source: 'ledger', sourceLabel: b.category, notes: b.notes, editable: true, bankAccountId: b.bankAccountId, status: b.status });
+    rows.push({ id: b.id, date: b.date, desc: b.desc, ref: chequeRefText(b), chequeNo: b.chequeNo || '', amount: b.amount || 0, direction: b.direction, source: 'ledger', sourceLabel: b.category, notes: b.notes, editable: true, bankAccountId: b.bankAccountId, status: b.status });
   });
 
   rows.sort((a,b) => (a.date||'').localeCompare(b.date||''));
@@ -56294,6 +57114,7 @@ function renderBankAccount() {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${canEdit ? `<button class="btn btn-outline" onclick="openBankAccountsModal()">🏦 Manage Accounts</button>
+        <button class="btn btn-outline" onclick="openChequeRegister()">🧾 Cheque Register</button>
         <button class="btn btn-outline" onclick="openBankReconcileModal()">✅ Bank Reconciliation Statement (BRS)</button>
         <button class="btn btn-outline" onclick="openInternalBankReconReport()">🔗 Internal Bank Check</button>
         <button class="btn btn-primary" onclick="openBankTxModal(${acctFil!=='ALL'?`'${acctFil}'`:''})">+ Add Bank Transaction</button>` : ''}
@@ -56317,7 +57138,7 @@ function renderBankAccount() {
 
     <div class="card" style="margin-bottom:16px">
       <div class="toolbar">
-        <input type="text" id="bk-search" placeholder="🔍  Search description or ref…" oninput="_bkPage=1;renderBankAccount()" style="width:220px">
+        <input type="text" id="bk-search" placeholder="🔍  Search description, cheque or ref…" oninput="_bkPage=1;renderBankAccount()" style="width:220px">
         <select id="bk-type-filter" onchange="_bkPage=1;renderBankAccount()">
           <option value="">All transactions</option>
           <option value="in">Deposits only</option>
@@ -56336,7 +57157,7 @@ function renderBankAccount() {
       </div>
       ${acctFil !== 'ALL' ? `<div style="padding:10px 16px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--border)">Showing bank-only ledger entries recorded directly against ${esc(selectedAcct?selectedAcct.name:'')}. Bank-tagged fee payments, revenue, and expenses aren't yet attributed to a specific account — switch to "All Accounts" to see those alongside the combined balance.</div>` : ''}
       <table>
-        <thead><tr><th>Date</th><th>Description</th><th>Ref</th><th>Source</th><th>Deposit</th><th>Withdrawal</th><th>Balance</th><th></th></tr></thead>
+        <thead><tr><th>Date</th><th>Description</th><th>Cheque / Ref</th><th>Source</th><th>Deposit</th><th>Withdrawal</th><th>Balance</th><th></th></tr></thead>
         <tbody>${tableRows}</tbody>
       </table>
       ${renderPaginationBar('bk-pagination-inner', pg.page, pg.totalPages, pg.total, 'bkGoToPage')}
@@ -56397,6 +57218,79 @@ function toggleBankAcctField(modeSelId, wrapId, selectId) {
     wrap.style.display = 'none';
     if (chq) chq.style.display = 'none';
   }
+}
+// ══════════════ CHEQUE NUMBERS & CHEQUE REGISTER ══════════════
+/** "001234", "Chq 1234" → "1234" (digits only, no leading zeros) so cheque numbers compare reliably. */
+function normChequeNo(v) { const d = String(v == null ? '' : v).replace(/\D/g, '').replace(/^0+/, ''); return d.length >= 3 ? d : ''; }
+/** Every number of 3+ digits in a statement line, normalised — any of them may be the cheque number. */
+function chequeNumbersIn(text) { return (String(text || '').match(/\d{3,}/g) || []).map(normChequeNo).filter(Boolean); }
+function bankRowClearedBy(rowId, asOf) { const d = (db.bankCleared || {})[rowId]; return !!d && (!asOf || d <= asOf); }
+let _cregAcct = null, _cregStatus = 'out', _cregChequesOnly = true, _cregSearch = '';
+function openChequeRegister() {
+  const fil = (document.getElementById('bk-account-filter') || {}).value;
+  _cregAcct = fil && fil !== 'ALL' ? fil : getDefaultBankAccountId();
+  let ov = document.getElementById('cheque-register-modal');
+  if (!ov) { ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'cheque-register-modal'; document.body.appendChild(ov); }
+  ov.classList.add('open');
+  drawChequeRegister();
+}
+function drawChequeRegister() {
+  const ov = document.getElementById('cheque-register-modal'); if (!ov) return;
+  const accts = getBankAccounts();
+  const all = buildBankCashBookRows(_cregAcct, {});
+  const q = _cregSearch.trim().toLowerCase(), qn = normChequeNo(_cregSearch);
+  const rows = all.filter(r => (!_cregChequesOnly || r.chequeNo) &&
+      (_cregStatus === 'all' || (_cregStatus === 'out' ? !bankRowClearedBy(r.id) : bankRowClearedBy(r.id))) &&
+      (!q || (r.desc || '').toLowerCase().includes(q) || (r.ref || '').toLowerCase().includes(q) || (qn && normChequeNo(r.chequeNo).includes(qn))))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const outPaid = all.filter(r => r.direction === 'out' && !bankRowClearedBy(r.id));
+  const outIn = all.filter(r => r.direction === 'in' && !bankRowClearedBy(r.id));
+  const sum = a => a.reduce((t, r) => t + (r.amount || 0), 0);
+  const canEdit = canEditCurrentPage('bankaccount');
+  const dl = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+  const seg = (v, l) => `<button class="btn btn-sm ${_cregStatus === v ? 'btn-primary' : 'btn-outline'}" onclick="_cregStatus='${v}';drawChequeRegister()">${l}</button>`;
+  ov.innerHTML = `<div class="modal" style="width:min(980px,97vw);max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header"><span class="modal-title">🧾 Cheque Register</span><button class="modal-close" onclick="closeModal('cheque-register-modal')">✕</button></div>
+    <div style="padding:10px 18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--border)">
+      <select onchange="_cregAcct=this.value;drawChequeRegister()">${accts.map(a => `<option value="${esc(a.id)}"${a.id === _cregAcct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+      <input id="creg-search" placeholder="🔍 Cheque no., name or description" value="${esc(_cregSearch)}" oninput="_cregSearch=this.value;drawChequeRegister();setTimeout(()=>{const e=document.getElementById('creg-search');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}},0)" style="width:240px">
+      <div style="display:flex;gap:4px">${seg('out', 'Not yet presented')}${seg('in', 'Presented')}${seg('all', 'All')}</div>
+      <label style="font-size:12px;display:flex;gap:5px;align-items:center"><input type="checkbox" ${_cregChequesOnly ? 'checked' : ''} onchange="_cregChequesOnly=this.checked;drawChequeRegister()"> Only entries with a cheque / slip no.</label>
+    </div>
+    <div style="padding:10px 18px;display:flex;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px;padding:9px 12px;border-radius:8px;background:var(--amber-light)"><div style="font-size:11px;color:var(--muted)">Payments not yet presented (unpresented cheques)</div><div style="font-weight:800;color:var(--amber);font-size:17px">GHS ${fmt(sum(outPaid))} <span style="font-size:11px;font-weight:500">· ${outPaid.length}</span></div></div>
+      <div style="flex:1;min-width:200px;padding:9px 12px;border-radius:8px;background:var(--blue-light, #eaf1fb)"><div style="font-size:11px;color:var(--muted)">Lodgements not yet credited (deposits in transit)</div><div style="font-weight:800;color:var(--navy);font-size:17px">GHS ${fmt(sum(outIn))} <span style="font-size:11px;font-weight:500">· ${outIn.length}</span></div></div>
+    </div>
+    <div style="overflow:auto;padding:0 18px 14px">
+      <table class="sr-table" style="width:100%;font-size:12px"><thead><tr><th>Date</th><th>Cheque / Slip No.</th><th>Details</th><th style="text-align:right">Paid in</th><th style="text-align:right">Paid out</th><th>Bank status</th><th></th></tr></thead>
+      <tbody>${rows.slice(0, 300).map(r => {
+        const cd = (db.bankCleared || {})[r.id];
+        return `<tr>
+          <td style="white-space:nowrap">${dl(r.date)}</td>
+          <td style="font-family:monospace;font-weight:700">${r.chequeNo ? esc(r.chequeNo) : '<span style="color:var(--muted);font-weight:400">—</span>'}</td>
+          <td>${esc(r.desc)}</td>
+          <td style="text-align:right">${r.direction === 'in' ? fmt(r.amount) : ''}</td>
+          <td style="text-align:right">${r.direction === 'out' ? fmt(r.amount) : ''}</td>
+          <td>${cd ? `<span style="color:var(--green);font-weight:600">✔ ${r.direction === 'out' ? 'Presented' : 'Credited'} ${dl(cd)}</span>` : `<span style="color:var(--amber);font-weight:600">${r.direction === 'out' ? 'Not presented' : 'Not credited'}</span>`}</td>
+          <td style="white-space:nowrap;text-align:right">${canEdit ? (cd ? `<a href="#" style="font-size:11px" onclick="chequeSetCleared('${jsq(r.id)}',null);return false">Undo</a>`
+            : `<button class="btn btn-sm btn-outline" onclick="chequeSetCleared('${jsq(r.id)}',prompt('Date the bank ${r.direction === 'out' ? 'presented' : 'credited'} it (YYYY-MM-DD):', today()))">Mark ${r.direction === 'out' ? 'presented' : 'credited'}</button>`) : ''}</td>
+        </tr>`; }).join('') || `<tr><td colspan="7" style="text-align:center;padding:22px;color:var(--muted)">${_cregStatus === 'out' ? '✔ Nothing outstanding' : 'No entries'}</td></tr>`}</tbody></table>
+      ${rows.length > 300 ? `<div style="font-size:11px;color:var(--muted);padding:6px">Showing the latest 300 of ${rows.length}. Search for a cheque number to find older ones.</div>` : ''}
+      <div style="font-size:11px;color:var(--muted);margin-top:8px">Saving a Bank Reconciliation Statement marks everything the bank has cleared automatically. Anything left on the BRS lists stays "not presented" and is suggested again on the next BRS.</div>
+    </div></div>`;
+}
+function chequeSetCleared(rowId, date) {
+  if (!canEditCurrentPage('bankaccount')) { toast('⛔ You have view-only access to Bank Account'); return; }
+  if (date === undefined) return;
+  if (!db.bankCleared) db.bankCleared = {};
+  if (date === null) delete db.bankCleared[rowId];
+  else {
+    date = String(date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { if (date) toast('⚠ Use the date format YYYY-MM-DD', 'error'); return; }
+    db.bankCleared[rowId] = date;
+  }
+  saveDb();
+  drawChequeRegister();
 }
 /** Text used wherever a bank payment's reference is shown: "Chq 001234" and/or the typed reference. */
 function chequeRefText(rec) {
@@ -56549,6 +57443,7 @@ function openBankTxModal(preselectAccountId) {
   document.getElementById('bank-tx-date').value = today();
   document.getElementById('bank-tx-desc').value = '';
   document.getElementById('bank-tx-ref').value = '';
+  { const _c = document.getElementById('bank-tx-cheque'); if (_c) _c.value = ''; }
   document.getElementById('bank-tx-amount').value = '';
   document.getElementById('bank-tx-notes').value = '';
   document.getElementById('bank-tx-direction').value = 'out';
@@ -56591,6 +57486,7 @@ function saveBankTx() {
     id: newId,
     date, direction, category, desc,
     ref: document.getElementById('bank-tx-ref').value.trim(),
+    chequeNo: ((document.getElementById('bank-tx-cheque') || {}).value || '').trim(),
     amount,
     notes: document.getElementById('bank-tx-notes').value.trim(),
     recordedBy: currentUser ? currentUser.username : 'system',
@@ -56679,6 +57575,10 @@ function openBankReconcileModal() {
   document.getElementById('brs-statement-balance').value = '';
   document.getElementById('brs-notes').value = '';
   _brsItems = { unpresented: [], deposits: [] };
+  window._brsMatches = null; window._brsSuggestedIds = null;
+  { const st = document.getElementById('brs-file-status'); if (st) st.textContent = 'The statement\'s transactions are read and matched to the cash book. Nothing is uploaded anywhere — it\'s read on this computer.';
+    const pv = document.getElementById('brs-file-preview'); if (pv) { pv.style.display = 'none'; pv.innerHTML = ''; }
+    const ta = document.getElementById('brs-statement-paste'); if (ta) ta.value = ''; }
   brsRenderItems('unpresented');
   brsRenderItems('deposits');
   brsRecalc();
@@ -56758,6 +57658,14 @@ function saveBankReconciliation() {
     bankAccountId: _brsAccountId
   });
 
+  // Mark what the bank has now presented / credited (used by the Cheque Register and the next BRS)
+  try {
+    if (!db.bankCleared) db.bankCleared = {};
+    const stillOut = new Set([].concat(_brsItems.unpresented, _brsItems.deposits).map(i => i && i._sourceId).filter(Boolean));
+    (window._brsMatches || []).forEach(m => { if (m.cashBook && !db.bankCleared[m.cashBook.id]) db.bankCleared[m.cashBook.id] = (m.statement && m.statement.date) || date; });
+    if (window._brsSuggestedIds) window._brsSuggestedIds.forEach(id => { if (!stillOut.has(id) && !db.bankCleared[id]) db.bankCleared[id] = date; });
+  } catch (e) { console.warn('cleared marks', e); }
+  window._brsMatches = null; window._brsSuggestedIds = null;
   saveDb();
   closeModal('bank-reconcile-modal');
   renderBankAccount();
@@ -56793,21 +57701,21 @@ function buildBankCashBookRows(acctId, opts) {
   (db.revenue || []).forEach(r => {
     if (r.mode !== 'Bank' || !isPostedFin(r) || !inAcct(r.bankAccountId) || !inRange(r.date)) return;
     rows.push({
-      id: 'rev-' + r.id, date: r.date || '', desc: r.desc || 'Revenue', ref: r.ref || '',
+      id: 'rev-' + r.id, date: r.date || '', desc: r.desc || 'Revenue', ref: chequeRefText(r), chequeNo: r.chequeNo || '',
       amount: r.amount || 0, direction: 'in', source: 'revenue', sourceId: r.id
     });
   });
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || !inRange(e.date) || expenseCashPart(e) <= 0) return;
     rows.push({
-      id: 'exp-' + e.id, date: e.date || '', desc: (e.desc || 'Expense') + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: e.chequeNo || e.ref || '',
+      id: 'exp-' + e.id, date: e.date || '', desc: (e.desc || 'Expense') + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: chequeRefText(e), chequeNo: e.chequeNo || '',
       amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceId: e.id
     });
   });
   (db.statutoryPayments || []).forEach(sp => {
     if (!sp || sp.mode !== 'Bank' || sp.status === 'pending' || !inAcct(sp.bankAccountId) || !inRange(sp.date)) return;
     rows.push({
-      id: 'stat-' + sp.id, date: sp.date || '', desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT'), ref: sp.chequeNo || sp.ref || '',
+      id: 'stat-' + sp.id, date: sp.date || '', desc: sp.kind + ' paid to ' + (sp.kind === 'PAYE' ? 'GRA' : 'SSNIT'), ref: chequeRefText(sp), chequeNo: sp.chequeNo || '',
       amount: Number(sp.amount) || 0, direction: 'out', source: 'statutory', sourceId: sp.id
     });
   });
@@ -56819,7 +57727,7 @@ function buildBankCashBookRows(acctId, opts) {
     const isRev = tx.type === 'adjustment_sub' || tx.type === 'clear';
     rows.push({
       id: 'fee-' + tx.id, date: tx.date || '', desc: (s ? s.name + ' — ' : '') + (tx.type === 'payment' ? 'Fee payment' : tx.type),
-      ref: tx.ref || '', amount: tx.amount || 0, direction: isRev ? 'out' : 'in', source: 'fee', sourceId: tx.id
+      ref: chequeRefText(tx), chequeNo: tx.chequeNo || '', amount: tx.amount || 0, direction: isRev ? 'out' : 'in', source: 'fee', sourceId: tx.id
     });
   });
   (db.admissions || []).forEach(s => {
@@ -56827,7 +57735,7 @@ function buildBankCashBookRows(acctId, opts) {
     const d = s.createdDate || s.appdate || '';
     if (!inRange(d)) return;
     rows.push({
-      id: 'adm-' + s.id, date: d, desc: 'Admission fee — ' + (s.name || s.id), ref: '',
+      id: 'adm-' + s.id, date: d, desc: 'Admission fee — ' + (s.name || s.id), ref: chequeRefText({ chequeNo: s.feeChequeNo }), chequeNo: s.feeChequeNo || '',
       amount: s.fee || 0, direction: 'in', source: 'admission', sourceId: s.id
     });
   });
@@ -56835,7 +57743,7 @@ function buildBankCashBookRows(acctId, opts) {
     if (b.status === 'pending' || b.bankAccountId !== acctId || !inRange(b.date)) return;
     rows.push({
       id: 'led-' + b.id, date: b.date || '', desc: (b.category ? b.category + ': ' : '') + (b.desc || ''),
-      ref: b.ref || '', amount: b.amount || 0, direction: b.direction === 'in' ? 'in' : 'out',
+      ref: chequeRefText(b), chequeNo: b.chequeNo || '', amount: b.amount || 0, direction: b.direction === 'in' ? 'in' : 'out',
       source: 'ledger', sourceId: b.id
     });
   });
@@ -56850,6 +57758,15 @@ function lastBrsDateForAccount(acctId) {
   if (!list.length) return null;
   list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   return list[0].date || null;
+}
+
+/** Cash-book rows the bank may not have cleared yet: activity since `since`, plus anything still
+ *  outstanding on the last BRS, minus whatever is already marked presented / credited. */
+function brsCandidateRows(acctId, since, asOf) {
+  const lastRec = (db.bankReconciliations || []).filter(r => r.bankAccountId === acctId).sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+  const carried = new Set(lastRec ? [].concat(lastRec.unpresented || [], lastRec.deposits || []).map(i => i && i._sourceId).filter(Boolean) : []);
+  return buildBankCashBookRows(acctId, { asOf })
+    .filter(r => !bankRowClearedBy(r.id, asOf) && (!since || (r.date || '') >= since || carried.has(r.id)));
 }
 
 /**
@@ -56867,7 +57784,7 @@ function proposeBrsAutoItems(acctId, asOfDate) {
     d.setDate(d.getDate() - 30);
     sinceEff = d.toISOString().slice(0, 10);
   }
-  const rows = buildBankCashBookRows(acctId, { since: sinceEff, asOf: asOfDate });
+  const rows = brsCandidateRows(acctId, sinceEff, asOfDate);
   const unpresented = [];
   const deposits = [];
   rows.forEach(r => {
@@ -56903,14 +57820,214 @@ function brsAutoSuggest() {
     prop.deposits.length + ' deposit(s) in transit from activity since ' + prop.since +
     '?\n\nThis replaces the current item lists — review amounts before saving the BRS.';
   if (!confirm(msg)) return;
-  _brsItems.unpresented = prop.unpresented.map(i => ({ desc: i.desc, amount: i.amount }));
-  _brsItems.deposits = prop.deposits.map(i => ({ desc: i.desc, amount: i.amount }));
+  _brsItems.unpresented = prop.unpresented.map(i => ({ desc: i.desc, amount: i.amount, _sourceId: i._sourceId }));
+  _brsItems.deposits = prop.deposits.map(i => ({ desc: i.desc, amount: i.amount, _sourceId: i._sourceId }));
+  window._brsSuggestedIds = new Set(prop.unpresented.concat(prop.deposits).map(i => i._sourceId));
   brsRenderItems('unpresented');
   brsRenderItems('deposits');
   brsRecalc();
   toast('✅ Suggested ' + prop.rowCount + ' item(s) from the cash book — review before saving');
 }
 
+// ══════════════ BANK STATEMENT UPLOAD (PDF / Excel / CSV) FOR RECONCILIATION ══════════════
+const PDFJS_VERSION = '3.11.174';
+let _pdfjsLoading = null;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (_pdfjsLoading) return _pdfjsLoading;
+  _pdfjsLoading = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VERSION + '/pdf.min.js';
+    sc.onload = () => {
+      try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VERSION + '/pdf.worker.min.js'; } catch (e) {}
+      resolve(window.pdfjsLib);
+    };
+    sc.onerror = () => { _pdfjsLoading = null; reject(new Error('Could not load the PDF reader — check the internet connection')); };
+    document.head.appendChild(sc);
+  });
+  return _pdfjsLoading;
+}
+/** PDF → lines of text, each with its pieces and their x positions (pages in order, top to bottom). */
+async function pdfToLines(arrayBuffer) {
+  const pdfjsLib = await loadPdfJs();
+  const task = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  let tries = 0;
+  task.onPassword = (update, reason) => {
+    tries++;
+    const pw = prompt(reason === 2 || tries > 1 ? 'Wrong password — enter the bank statement\'s PDF password again:' : 'This bank statement is password-protected (often your account number or date of birth). Enter the password:');
+    if (pw === null) { task.destroy(); return; }
+    update(pw);
+  };
+  const pdf = await task.promise;
+  const lines = [];
+  for (let pn = 1; pn <= pdf.numPages; pn++) {
+    const page = await pdf.getPage(pn);
+    const tc = await page.getTextContent();
+    const rows = [];
+    tc.items.forEach(it => {
+      const t = String(it.str || ''); if (!t.trim()) return;
+      const x = it.transform[4], y = it.transform[5];
+      let row = rows.find(r => Math.abs(r.y - y) <= 2.5);
+      if (!row) { row = { y, items: [] }; rows.push(row); }
+      row.items.push({ x, w: it.width || 0, t });
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => {
+      r.items.sort((a, b) => a.x - b.x);
+      let text = '', lastEnd = null;
+      r.items.forEach(it => { text += (lastEnd !== null && it.x - lastEnd > 3 ? '  ' : (text ? ' ' : '')) + it.t; lastEnd = it.x + it.w; });
+      lines.push({ page: pn, text: text.replace(/\s+$/, ''), items: r.items });
+    });
+  }
+  return lines;
+}
+const _MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const _DATE_RE = /^(\d{1,2})[\/\-. ](\d{1,2}|[A-Za-z]{3,9})[\/\-. ,]{1,2}(\d{2,4})\b|^(\d{4})-(\d{2})-(\d{2})\b/;
+/** "01/12/2026", "01-DEC-26", "1 Dec 2026", "2026-12-01" → "2026-12-01" (day first, as Ghanaian banks print). */
+function stmtParseDate(txt) {
+  const m = String(txt || '').trim().match(_DATE_RE);
+  if (!m) return null;
+  let y, mo, d;
+  if (m[4]) { y = +m[4]; mo = +m[5]; d = +m[6]; }
+  else {
+    d = +m[1]; mo = /^\d+$/.test(m[2]) ? +m[2] : _MONTHS[m[2].toLowerCase().slice(0, m[2].toLowerCase().startsWith('sept') ? 4 : 3)];
+    y = +m[3]; if (y < 100) y += 2000;
+  }
+  if (!mo || mo > 12 || !d || d > 31 || y < 2000 || y > 2100) return null;
+  return { iso: y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'), len: m[0].length };
+}
+const _AMT_RE = /\(?-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\)?(?:\s?(?:CR|DR|Cr|Dr))?|\(?-?\d+\.\d{2}\)?(?:\s?(?:CR|DR|Cr|Dr))?/g;
+function _amtVal(tok) {
+  const neg = /^\(|^-|DR$|Dr$/.test(tok.trim()) ? -1 : 1;
+  return { v: parseFloat(tok.replace(/[^\d.]/g, '')) || 0, sign: /CR$|Cr$/.test(tok.trim()) ? 1 : (/DR$|Dr$/.test(tok.trim()) ? -1 : (neg < 0 ? -1 : 0)) };
+}
+/**
+ * Statement lines (text, optional pieces with x) → transactions [{date, amount (+in / −out), desc, balance}]
+ * and the opening / closing balance. Money in vs out is taken from the running balance when the
+ * statement has one; otherwise from DR/CR marks, minus signs, or the Debit / Credit column it sits under.
+ */
+function parseStatementLines(lines) {
+  const out = []; let opening = null, closing = null;
+  let debitX = null, creditX = null;
+  const hdr = lines.find(l => /debit|withdraw/i.test(l.text) && /credit|deposit|lodg/i.test(l.text));
+  if (hdr && hdr.items) hdr.items.forEach(it => {
+    if (/debit|withdraw/i.test(it.t)) debitX = it.x + it.w / 2;
+    if (/credit|deposit|lodg/i.test(it.t)) creditX = it.x + it.w / 2;
+  });
+  let cur = null;
+  const flush = () => { if (cur) { out.push(cur); cur = null; } };
+  lines.forEach(l => {
+    const text = l.text.trim(); if (!text) return;
+    if (/opening\s+balance|balance\s+b\/?f|brought\s+forward|balance\s+brought/i.test(text)) {
+      const a = text.match(_AMT_RE); if (a) opening = _amtVal(a[a.length - 1]).v * (_amtVal(a[a.length - 1]).sign < 0 ? -1 : 1);
+      return;
+    }
+    if (/closing\s+balance|balance\s+c\/?f|carried\s+forward|balance\s+at\s+end|available\s+balance|ledger\s+balance/i.test(text)) {
+      const a = text.match(_AMT_RE); if (a) closing = _amtVal(a[a.length - 1]).v * (_amtVal(a[a.length - 1]).sign < 0 ? -1 : 1);
+      return;
+    }
+    const d = stmtParseDate(text);
+    if (!d) { // continuation of the previous transaction's description
+      if (cur && !_AMT_RE.test(text) && text.length < 120 && !/^page\s+\d|statement|account\s+(no|number|name)/i.test(text)) cur.desc += ' ' + text;
+      _AMT_RE.lastIndex = 0;
+      return;
+    }
+    flush();
+    let rest = text.slice(d.len).trim();
+    const vd = stmtParseDate(rest); if (vd) rest = rest.slice(vd.len).trim(); // value date column
+    const toks = [];
+    let m; _AMT_RE.lastIndex = 0;
+    while ((m = _AMT_RE.exec(rest))) toks.push({ tok: m[0], idx: m.index });
+    if (!toks.length) { cur = null; return; }
+    // x position of each amount (for Debit / Credit columns)
+    const xs = toks.map(t => { if (!l.items) return null; const it = l.items.find(i => i.t.includes(t.tok.replace(/\s?(CR|DR|Cr|Dr)$/, '').trim())); return it ? it.x + it.w / 2 : null; });
+    const desc = rest.slice(0, toks[0].idx).replace(/\s{2,}/g, ' ').trim();
+    const vals = toks.map(t => _amtVal(t.tok));
+    let move, balance = null, mx = xs[0];
+    if (toks.length >= 2) { move = vals[toks.length - 2]; mx = xs[toks.length - 2]; balance = vals[toks.length - 1].v * (vals[toks.length - 1].sign < 0 ? -1 : 1); }
+    else move = vals[0];
+    cur = { date: d.iso, amount: move.v, sign: move.sign, x: mx, desc, balance };
+  });
+  flush();
+  // decide in / out
+  let prevBal = opening;
+  out.forEach(t => {
+    let dir = 0;
+    if (t.balance !== null && prevBal !== null) {
+      const delta = Math.round((t.balance - prevBal) * 100) / 100;
+      if (Math.abs(Math.abs(delta) - t.amount) < 0.011) dir = delta >= 0 ? 1 : -1;
+    }
+    if (!dir && t.sign) dir = t.sign;
+    if (!dir && t.x != null && debitX != null && creditX != null) dir = Math.abs(t.x - creditX) < Math.abs(t.x - debitX) ? 1 : -1;
+    if (!dir && /deposit|lodg|credit|transfer from|cash in|received|interest paid/i.test(t.desc)) dir = 1;
+    if (!dir) dir = -1;
+    t.amount = Math.round(t.amount * dir * 100) / 100;
+    if (t.balance !== null) prevBal = t.balance;
+  });
+  if (closing === null && out.length && out[out.length - 1].balance !== null) closing = out[out.length - 1].balance;
+  return { transactions: out.filter(t => t.amount !== 0).map(({ date, amount, desc, balance }) => ({ date, amount, desc, balance })), opening, closing };
+}
+async function brsStatementFileChosen(input) {
+  const f = input.files && input.files[0]; input.value = '';
+  if (!f) return;
+  const st = document.getElementById('brs-file-status'), pv = document.getElementById('brs-file-preview');
+  st.innerHTML = '⏳ Reading ' + esc(f.name) + '…';
+  try {
+    let lines;
+    const buf = await f.arrayBuffer();
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      lines = await pdfToLines(buf);
+      if (!lines.filter(l => l.text.trim()).length) throw new Error('This PDF has no readable text — it looks like a scanned picture. Ask the bank for the e-statement (downloaded from internet banking), or an Excel/CSV export.');
+    } else {
+      if (typeof XLSX === 'undefined') throw new Error('The spreadsheet reader is not loaded — check the internet connection');
+      const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: false });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      lines = rows.map(r => ({ text: r.map(c => String(c).trim()).filter(Boolean).join('  '), items: null }));
+      // a spreadsheet often has separate Debit / Credit columns: use their positions as signs
+      const hi = rows.findIndex(r => r.some(c => /debit|withdraw/i.test(c)) && r.some(c => /credit|deposit|lodg/i.test(c)));
+      if (hi >= 0) {
+        const di = rows[hi].findIndex(c => /debit|withdraw/i.test(c)), ci = rows[hi].findIndex(c => /credit|deposit|lodg/i.test(c));
+        lines = rows.map((r, i) => {
+          if (i <= hi) return { text: r.join('  '), items: null };
+          const dv = String(r[di] || '').trim(), cv = String(r[ci] || '').trim();
+          const others = r.filter((c, j) => j !== di && j !== ci).map(c => String(c).trim()).filter(Boolean);
+          const firstNum = others.findIndex(c => /^\(?-?[\d,]+\.\d{1,2}\)?$/.test(c));
+          const head = firstNum >= 0 ? others.slice(0, firstNum) : others, tail = firstNum >= 0 ? others.slice(firstNum) : [];
+          const mv = cv && parseFloat(cv.replace(/,/g, '')) ? cv + ' CR' : (dv && parseFloat(dv.replace(/,/g, '')) ? dv + ' DR' : '');
+          return { text: head.concat(mv ? [mv] : [], tail).join('  '), items: null };
+        });
+      }
+    }
+    const res = parseStatementLines(lines);
+    if (!res.transactions.length) throw new Error('No transactions were found in this statement. Copy the lines into the box below instead (date, amount, description).');
+    // fill the paste box (so it can be checked / edited) and the BRS fields
+    document.getElementById('brs-statement-paste').value = res.transactions.map(t => t.date + ', ' + t.amount.toFixed(2) + ', ' + t.desc.replace(/,/g, ' ')).join('\n');
+    const lastDate = res.transactions.map(t => t.date).sort().pop();
+    const dEl = document.getElementById('brs-date');
+    if (dEl && lastDate && (!dEl.value || dEl.value === today())) dEl.value = lastDate;
+    if (res.closing !== null) { const b = document.getElementById('brs-statement-balance'); if (b) b.value = res.closing.toFixed(2); }
+    const ins = res.transactions.filter(t => t.amount > 0), outs = res.transactions.filter(t => t.amount < 0);
+    st.innerHTML = '✅ <b>' + esc(f.name) + '</b> — ' + res.transactions.length + ' transaction(s) read';
+    pv.style.display = '';
+    pv.innerHTML = `<div style="font-size:12px;display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px">
+        <span>Money in: <b style="color:var(--green)">${ins.length} · GHS ${fmt(ins.reduce((a, t) => a + t.amount, 0))}</b></span>
+        <span>Money out: <b style="color:var(--red)">${outs.length} · GHS ${fmt(-outs.reduce((a, t) => a + t.amount, 0))}</b></span>
+        ${res.opening !== null ? `<span>Opening balance: <b>GHS ${fmt(res.opening)}</b></span>` : ''}
+        ${res.closing !== null ? `<span>Closing balance: <b>GHS ${fmt(res.closing)}</b> (filled in below)</span>` : '<span style="color:var(--amber)">Closing balance not found — type it in below</span>'}
+      </div>
+      <details><summary style="cursor:pointer;font-size:12px;color:var(--navy)">Check the transactions read from the statement</summary>
+        <div style="max-height:200px;overflow:auto;margin-top:6px"><table style="width:100%;font-size:11.5px;border-collapse:collapse">
+          ${res.transactions.map(t => `<tr style="border-bottom:1px solid var(--border)"><td style="padding:3px 6px;white-space:nowrap">${esc(t.date)}</td><td style="padding:3px 6px">${esc(t.desc)}</td>
+            <td style="padding:3px 6px;text-align:right;color:${t.amount > 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${t.amount > 0 ? '+' : '−'}${fmt(Math.abs(t.amount))}</td></tr>`).join('')}
+        </table></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px">If a line is wrong, correct it in the box below and click "Match to cash book" again.</div>
+      </details>`;
+    brsRunStatementMatch();
+    try { brsRecalc(); } catch (e) {}
+  } catch (e) {
+    st.innerHTML = '<span style="color:var(--red)">⚠ ' + esc((e && e.message) || String(e)) + '</span>';
+    pv.style.display = 'none';
+  }
+}
 /**
  * Parse pasted bank statement text into lines.
  * Accepts: CSV (date,amount,desc), TSV, or "date amount description" lines.
@@ -56999,6 +58116,9 @@ function matchStatementToCashBook(stmtLines, cashBookRows) {
         else score -= 20;
       }
       if (sl.ref && cb.ref && String(sl.ref).toLowerCase() === String(cb.ref).toLowerCase()) score += 25;
+      // Same cheque / deposit-slip number on both sides is the strongest evidence there is
+      const cbChq = normChequeNo(cb.chequeNo);
+      if (cbChq && chequeNumbersIn(sl.ref + ' ' + sl.desc + ' ' + (sl.raw || '')).includes(cbChq)) score += 60;
       if (sl.desc && cb.desc) {
         const a = sl.desc.toLowerCase().split(/\s+/).filter(w => w.length > 3);
         const b = cb.desc.toLowerCase();
@@ -57030,16 +58150,20 @@ function brsRunStatementMatch() {
   }
   const asOf = (document.getElementById('brs-date') || {}).value || today();
   const since = lastBrsDateForAccount(_brsAccountId);
-  const cbRows = buildBankCashBookRows(_brsAccountId, { since: since || undefined, asOf });
+  const cbRows = brsCandidateRows(_brsAccountId, since, asOf);
   const result = matchStatementToCashBook(stmtLines, cbRows);
   window._brsMatchResult = result;
 
   // Populate BRS timing lists from UNMATCHED cash-book rows (still in transit)
+  window._brsMatches = result.matches;
+  window._brsSuggestedIds = new Set(cbRows.map(r => r.id));
   _brsItems.unpresented = result.unmatchedCashBook.filter(r => r.direction === 'out').map(r => ({
+    _sourceId: r.id,
     desc: (r.date ? r.date + ' · ' : '') + r.desc + (r.ref ? ' [' + r.ref + ']' : ''),
     amount: r.amount
   }));
   _brsItems.deposits = result.unmatchedCashBook.filter(r => r.direction === 'in').map(r => ({
+    _sourceId: r.id,
     desc: (r.date ? r.date + ' · ' : '') + r.desc + (r.ref ? ' [' + r.ref + ']' : ''),
     amount: r.amount
   }));
@@ -58617,8 +59741,7 @@ async function _bsLoadPriorYearComparison(curAssets, curLiab, curEquity, curNet)
     return;
   }
   try {
-    const snap = await fbDb.ref('nazareth_academy/' + prevKey).once('value');
-    const data = snap.val();
+    const data = await readYearCombined(prevKey);
     if (!data || !data.admissions) {
       box.innerHTML = `<div style="padding:16px 20px;font-size:12px;color:var(--muted)">ℹ Prior year (${yearKeyToDisplay(prevKey).long}) has no recorded data to compare against.</div>`;
       return;
@@ -59402,8 +60525,7 @@ async function _mgmtLoadOpeningCash() {
     return;
   }
   try {
-    const snap = await fbDb.ref('nazareth_academy/' + prevKey).once('value');
-    const data = snap.val();
+    const data = await readYearCombined(prevKey);
     if (!data) { valEl.textContent = 'GHS 0.00 (no prior year data)'; valEl.style.color = 'var(--muted)'; return; }
     const prevCash = computeCashPosition(data);
     valEl.textContent = 'GHS ' + fmt(prevCash.total);
@@ -59708,8 +60830,7 @@ async function _cfLoadOpeningCash() {
     return;
   }
   try {
-    const snap = await fbDb.ref('nazareth_academy/' + prevKey).once('value');
-    const data = snap.val();
+    const data = await readYearCombined(prevKey);
     if (!data) { valEl.textContent = 'GHS 0.00 (no prior year data)'; valEl.style.color = 'var(--muted)'; return; }
     const prevCash = computeCashPosition(data);
     valEl.textContent = 'GHS ' + fmt(prevCash.total) + ' (from ' + yearKeyToDisplay(prevKey).short + ' closing balance)';
