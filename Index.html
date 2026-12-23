@@ -6792,7 +6792,7 @@
           <input type="text" id="rev-search" placeholder="🔍  Search student or payer…" oninput="revResetPage()" style="width:200px">
           <select id="rev-term-filter" onchange="revResetPage()"><option value="">All terms</option><option>Term 1</option><option>Term 2</option><option>Term 3</option></select>
           <select id="rev-cat-filter" onchange="revResetPage()"><option value="">All categories</option></select>
-          <select id="rev-mode-filter" onchange="revResetPage()"><option value="">All Modes</option><option value="Cash">💵 Cash</option><option value="Bank">🏦 Bank</option><option value="MoMo">📱 MoMo</option></select>
+          <select id="rev-mode-filter" onchange="revResetPage()"><option value="">All Modes</option><option value="Cash">💵 Cash</option><option value="Bank">🏦 Bank</option><option value="MoMo">📱 MoMo</option><option value="Credit">🧾 On credit</option></select>
           <div class="spacer"></div>
           <span id="rev-count" style="font-size:12px;color:var(--muted)"></span>
         </div>
@@ -7732,6 +7732,7 @@
           <option value="Cash">💵 Cash</option>
           <option value="Bank">🏦 Bank</option>
           <option value="MoMo">📱 MoMo</option>
+          <option value="Credit">🧾 On credit — not yet paid</option>
         </select>
       </div>
       <div class="form-group" id="rev-bankacct-wrap" style="display:none"><label>Bank Account</label>
@@ -15511,6 +15512,81 @@ function admissionFeeStatus(studentId, dataObj) {
   else status = 'Partial';
   return { due, paid, base: t.base, topUps: t.topUps, bal, owing: Math.max(0, bal), status };
 }
+// ── Income on an accrual basis, for a date range (both ends optional) ──
+// School fees: each term's fee is earned on the term's first day.
+// Admission fees: earned when the student is saved as Admitted (record date).
+// Feeding fees: earned for each school day from the feeding schedule.
+// Other Revenue Tracker items: earned on the entry date (cash or credit sale).
+// Payments of fees already earned are receipts, not income.
+function accrualIncome(from, to, dataObj) {
+  const d = dataObj || db;
+  const q = n => Math.round((n || 0) * 100) / 100;
+  const inR = dt => (!from || (dt && dt >= from)) && (!to || (dt && dt <= to));
+  const anyRange = !!(from || to);
+  const cal = (d.academicCalendar && d.academicCalendar.terms) || {};
+  const out = { tuition: 0, tuitionByTerm: {}, admission: 0, feeding: 0, other: {}, otherTotal: 0, total: 0, feedingFromSchedule: false };
+  TERMS.forEach(t => { out.tuitionByTerm[t] = 0; });
+  const admissions = d.admissions || [];
+  admissions.forEach(st => {
+    TERMS.forEach(t => {
+      const start = cal[t] && cal[t].start;
+      if (start && start > today()) return;            // not begun yet: not earned
+      if (anyRange && start && !inR(start)) return;
+      const f = getStudentFee(st.id, t);
+      out.tuition += f; out.tuitionByTerm[t] += f;
+    });
+  });
+  // Admission fees
+  const accruedAdm = new Set();
+  admissions.forEach(st => {
+    const dt = String(st.createdDate || st.appdate || st.date || st.admissionDate || '').slice(0, 10);
+    const due = admissionFeeDue(st);
+    if (due > 0) { accruedAdm.add(st.id); if (!anyRange || inR(dt)) out.admission += due; }
+    else if ((parseFloat(st.fee) || 0) > 0 && (!anyRange || inR(dt))) out.admission += parseFloat(st.fee) || 0;
+  });
+  // Feeding fees from the schedule
+  let feedAll = 0;
+  const capTo = to && to < today() ? to : today();
+  const dayBefore = dt => { const x = new Date(dt + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+  try {
+    admissions.forEach(st => {
+      if (!(typeof CLASSES !== 'undefined' && CLASSES.includes(st.cls))) return;
+      const join = st.date || st.admissionDate || '';
+      const upto = feedingCumulativeForStudent(st.cls, st.id, join, capTo).expected || 0;
+      const before = from ? (feedingCumulativeForStudent(st.cls, st.id, join, dayBefore(from)).expected || 0) : 0;
+      out.feeding += Math.max(0, upto - before);
+      feedAll += upto;
+    });
+  } catch (e) { /* feeding not set up */ }
+  out.feedingFromSchedule = feedAll > 0;
+  // Revenue Tracker entries
+  (d.revenue || []).filter(r => isPostedFin(r) && (!anyRange || inR(String(r.date || '').slice(0, 10)))).forEach(r => {
+    if (r.cat === 'Admission Fees') { if (!(r.studentId && accruedAdm.has(r.studentId))) out.admission += r.amount || 0; return; } // receipts of an accrued fee are not income
+    if (r.cat === 'Feeding Fees' && out.feedingFromSchedule) return; // receipts of feeding already earned
+    out.other[r.cat || 'Other'] = (out.other[r.cat || 'Other'] || 0) + (r.amount || 0);
+  });
+  Object.keys(out.other).forEach(k => { out.other[k] = q(out.other[k]); out.otherTotal += out.other[k]; });
+  out.tuition = q(out.tuition); out.admission = q(out.admission); out.feeding = q(out.feeding); out.otherTotal = q(out.otherTotal);
+  TERMS.forEach(t => { out.tuitionByTerm[t] = q(out.tuitionByTerm[t]); });
+  out.total = q(out.tuition + out.admission + out.feeding + out.otherTotal);
+  return out;
+}
+// Cash actually received in a date range (for cash-flow lines)
+function cashReceivedInRange(from, to, dataObj) {
+  const d = dataObj || db;
+  const inR = dt => (!from || (dt && dt >= from)) && (!to || (dt && dt <= to));
+  let t = 0;
+  (d.txHistory || []).forEach(x => {
+    if (typeof isApprovedFeeTx === 'function' && !isApprovedFeeTx(x)) return;
+    if (!inR(String(x.date || '').slice(0, 10))) return;
+    if (x.type === 'payment' || x.type === 'adjustment_add') t += x.amount || 0;
+    else if (x.type === 'adjustment_sub' || x.type === 'clear') t -= x.amount || 0;
+  });
+  (d.revenue || []).filter(isPostedFin).forEach(r => revenueCashFlows(r).forEach(f => { if (inR(String(f.date || '').slice(0, 10))) t += f.amount; }));
+  (d.admissions || []).forEach(st => { const dt = String(st.createdDate || st.appdate || st.date || st.admissionDate || '').slice(0, 10); if ((parseFloat(st.fee) || 0) > 0 && inR(dt)) t += parseFloat(st.fee) || 0; });
+  try { feedingLedgerEntries(from || '', to || '').forEach(e => { t += e.amount || 0; }); } catch (e) {}
+  return Math.round(t * 100) / 100;
+}
 // School-wide admission-fee position (optionally for one admission term)
 function admissionFeeTotals(dataObj, term) {
   const d = dataObj || db;
@@ -21471,7 +21547,10 @@ function renderRevenue() {
     const mode = r.mode || 'Cash';
     const modeBg = mode === 'Bank' ? 'var(--navy)' : mode === 'MoMo' ? '#6d28d9' : 'var(--green)';
     const isPending = r.status === 'pending';
-    const modeSelect = (canEdit && !isPending && gsAllow('allowEditRevenue')) ? `<select onchange="updateRevenueMode(${r.id}, this.value)" style="font-size:11px;padding:2px 6px;border-radius:10px;border:none;font-family:inherit;cursor:pointer;font-weight:500;background:${modeBg};color:var(--white)">
+    const _owe = revenueCreditOwing(r);
+    const modeSelect = mode === 'Credit'
+      ? `<span style="font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600;background:${_owe > 0 ? 'var(--amber-light)' : 'var(--green-light,#e6f4ea)'};color:${_owe > 0 ? 'var(--amber)' : 'var(--green)'}">🧾 ${_owe > 0 ? 'Owes ' + fmt(_owe) : 'Credit · paid'}</span>${canEdit ? ` <button class="btn btn-sm btn-outline" style="font-size:10.5px;padding:1px 7px" onclick="openRevReceiptModal(${r.id})">${_owe > 0 ? '💵 Receive' : 'Payments'}</button>` : ''}`
+      : (canEdit && !isPending && gsAllow('allowEditRevenue')) ? `<select onchange="updateRevenueMode(${r.id}, this.value)" style="font-size:11px;padding:2px 6px;border-radius:10px;border:none;font-family:inherit;cursor:pointer;font-weight:500;background:${modeBg};color:var(--white)">
       <option value="Cash" ${mode==='Cash'?'selected':''}>💵 Cash</option>
       <option value="Bank" ${mode==='Bank'?'selected':''}>🏦 Bank</option>
       <option value="MoMo" ${mode==='MoMo'?'selected':''}>📱 MoMo</option>
@@ -21536,7 +21615,9 @@ function renderRevenue() {
     <div class="kpi-card" style="margin:0;background:#6d28d9;color:var(--white)">
       <div class="kpi-label" style="color:rgba(255,255,255,.8)">📱 MoMo Revenue</div>
       <div class="kpi-value" style="color:var(--white)">GHS ${fmt(momoTot)}</div>
-    </div>`;
+    </div>` + (() => { const cr = approvedAll.filter(r => r.mode === 'Credit'); if (!cr.length) return '';
+      const sold = cr.reduce((a, b) => a + (b.amount || 0), 0), owed = cr.reduce((a, b) => a + revenueCreditOwing(b), 0);
+      return `<div class="kpi-card amber" style="margin:0"><div class="kpi-label">🧾 Sold on Credit</div><div class="kpi-value">GHS ${fmt(sold)}</div><div class="kpi-sub">Still owed GHS ${fmt(owed)} · received GHS ${fmt(sold - owed)}</div></div>`; })();
 }
 
 let _editingRevenueId = null;
@@ -21623,6 +21704,14 @@ function saveRevenue() {
   const desc = document.getElementById('rev-desc').value.trim();
   const amount = parseFloat(document.getElementById('rev-amount').value)||0;
   if (!desc || !amount) { toast('⚠ Description and amount required'); return; }
+  {
+    const _m = document.getElementById('rev-mode-sel').value;
+    if (_m === 'Credit' && (cat === 'Admission Fees' || cat === 'Feeding Fees')) { toast('⚠ Admission and feeding fees are already owed automatically — record only the money received here (Cash, Bank or MoMo).', 'error'); return; }
+    const _prev = _editingRevenueId ? (db.revenue || []).find(r => r.id === _editingRevenueId) : null;
+    const _got = _prev ? revenueReceiptsTotal(_prev) : 0;
+    if (_prev && _prev.mode === 'Credit' && _got > 0 && _m !== 'Credit') { toast('⚠ Payments have already been received on this credit sale — delete those payments first to change how it was paid.', 'error'); return; }
+    if (_prev && _m === 'Credit' && amount < _got - 0.004) { toast('⚠ GHS ' + fmt(_got) + ' has already been received on this sale — the amount cannot be less than that.', 'error'); return; }
+  }
   if (isAdm) {
     const st = admissionFeeStatus(studentId);
     const prev = _editingRevenueId ? (db.revenue || []).find(r => r.id === _editingRevenueId && r.studentId === studentId && r.cat === 'Admission Fees' && isPostedFin(r)) : null;
@@ -21710,6 +21799,7 @@ function approveRevenueEntry(id) {
     { account: cashAccountForMode(r.mode), debit: r.amount, credit: 0 },
     { account: revenueAccountCode(r.cat), debit: 0, credit: r.amount }
   ], 'revenue', r.id);
+  if (r.mode === 'Credit') (r.receipts || []).forEach(x => _postRevReceiptJournal(r, x));
   saveDb();
   try { assertInvariantsAfterWrite('approveRevenueEntry'); } catch(e) {}
   renderRevenue();
@@ -21725,9 +21815,91 @@ function rejectRevenueEntry(id) {
   toast('🗑 Revenue entry rejected and removed');
 }
 
+// ── Credit sales (accrual) ──
+// A Revenue Tracker entry with mode "Credit" is income on its date (Dr 1130 Other
+// Receivables / Cr revenue). Money received later is recorded on the entry as a
+// receipt (Dr Cash/Bank/MoMo / Cr 1130), so it moves cash without counting as
+// income a second time.
+function revenueReceiptsTotal(r) {
+  return Math.round(((r && r.receipts) || []).reduce((t, x) => t + (Number(x.amount) || 0), 0) * 100) / 100;
+}
+function revenueCreditOwing(r) {
+  if (!r || r.mode !== 'Credit') return 0;
+  return Math.max(0, Math.round(((r.amount || 0) - revenueReceiptsTotal(r)) * 100) / 100);
+}
+// The cash a revenue entry actually brought in: the entry itself for Cash/Bank/MoMo,
+// or each receipt for a credit sale. Used by every cash and bank calculation.
+function revenueCashFlows(r) {
+  if (!r) return [];
+  if (r.mode !== 'Credit') return [{ mode: r.mode || 'Cash', amount: r.amount || 0, bankAccountId: r.bankAccountId, date: r.date, chequeNo: r.chequeNo || '', id: 'rev-' + r.id, desc: r.desc, r }];
+  return (r.receipts || []).map(x => ({ mode: x.mode || 'Cash', amount: Number(x.amount) || 0, bankAccountId: x.bankAccountId, date: x.date, chequeNo: x.chequeNo || '', id: 'revr-' + r.id + '-' + x.id, desc: (r.desc || 'Revenue') + ' — payment received', r, receipt: x }));
+}
+function _postRevReceiptJournal(r, x) {
+  removeJournalEntriesFor('revreceipt', r.id + ':' + x.id);
+  postJournalEntry(x.date, 'Payment received (credit sale): ' + (r.desc || ''), [
+    { account: cashAccountForMode(x.mode || 'Cash'), debit: Number(x.amount) || 0, credit: 0 },
+    { account: '1130', debit: 0, credit: Number(x.amount) || 0 }
+  ], 'revreceipt', r.id + ':' + x.id);
+}
+function openRevReceiptModal(id) {
+  if (!canEditCurrentPage('revenue')) { toast('⛔ You have view-only access to Revenue Tracker'); return; }
+  const r = (db.revenue || []).find(x => x.id === id);
+  if (!r || r.mode !== 'Credit') return;
+  let m = document.getElementById('rev-receipt-modal');
+  if (!m) { m = document.createElement('div'); m.id = 'rev-receipt-modal'; m.className = 'modal-overlay'; document.body.appendChild(m); }
+  const owing = revenueCreditOwing(r);
+  const accts = (typeof getBankAccounts === 'function' ? getBankAccounts() : []);
+  const list = (r.receipts || []).map(x => `<tr><td>${esc(x.date || '')}</td><td>${esc(x.mode || 'Cash')}${x.chequeNo ? ' · ' + esc(x.chequeNo) : ''}</td><td style="text-align:right">${fmt(x.amount)}</td><td><button class="btn btn-sm btn-danger" style="padding:1px 7px" onclick="deleteRevReceipt(${r.id}, ${x.id})">✕</button></td></tr>`).join('');
+  m.innerHTML = `<div class="modal" style="max-width:480px">
+    <div class="modal-header"><span class="modal-title">💵 Payment received — credit sale</span><button class="modal-close" onclick="closeModal('rev-receipt-modal')">✕</button></div>
+    <div class="modal-body" style="padding:18px 20px">
+      <div style="font-size:12.5px;margin-bottom:10px"><b>${esc(r.desc || '')}</b> · ${esc(r.cat || '')}<br>Sold ${esc(r.date || '')} for GHS ${fmt(r.amount)} · received GHS ${fmt(revenueReceiptsTotal(r))} · <b style="color:${owing > 0 ? 'var(--red)' : 'var(--green)'}">${owing > 0 ? 'still owes GHS ' + fmt(owing) : 'fully paid'}</b></div>
+      ${list ? `<table style="margin-bottom:10px"><thead><tr><th>Date</th><th>Paid by</th><th style="text-align:right">GHS</th><th></th></tr></thead><tbody>${list}</tbody></table>` : ''}
+      ${owing > 0 ? `<div class="form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="form-group"><label>Date</label><input type="date" id="rr-date" value="${today()}"></div>
+        <div class="form-group"><label>Amount (GHS)</label><input type="number" id="rr-amount" value="${owing}" min="0" step="0.01"></div>
+        <div class="form-group"><label>Paid by</label><select id="rr-mode" onchange="document.getElementById('rr-bank-wrap').style.display=this.value==='Bank'?'':'none'"><option value="Cash">💵 Cash</option><option value="Bank">🏦 Bank</option><option value="MoMo">📱 MoMo</option></select></div>
+        <div class="form-group" id="rr-bank-wrap" style="display:none"><label>Bank account / cheque no.</label><select id="rr-bank">${accts.map(a => `<option value="${esc(a.id)}">${esc(a.name || a.id)}</option>`).join('')}</select><input id="rr-cheque" placeholder="Cheque / slip no." style="margin-top:4px"></div>
+      </div>` : ''}
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('rev-receipt-modal')">Close</button>${owing > 0 ? `<button class="btn btn-gold" onclick="saveRevReceipt(${r.id})">💾 Record payment</button>` : ''}</div>
+  </div>`;
+  m.classList.add('open');
+}
+function saveRevReceipt(id) {
+  const r = (db.revenue || []).find(x => x.id === id);
+  if (!r) return;
+  const amount = Math.round((parseFloat((document.getElementById('rr-amount') || {}).value) || 0) * 100) / 100;
+  const owing = revenueCreditOwing(r);
+  if (amount <= 0) { toast('⚠ Enter the amount received', 'error'); return; }
+  if (amount > owing + 0.004) { toast('⚠ Only GHS ' + fmt(owing) + ' is still owed on this sale', 'error'); return; }
+  const mode = document.getElementById('rr-mode').value;
+  const x = { id: (r.receipts || []).reduce((mx, y) => Math.max(mx, y.id || 0), 0) + 1, date: document.getElementById('rr-date').value || today(), amount, mode,
+    bankAccountId: mode === 'Bank' ? (document.getElementById('rr-bank') || {}).value || null : null,
+    chequeNo: mode === 'Bank' ? ((document.getElementById('rr-cheque') || {}).value || '').trim() : '', by: currentUser.username };
+  if (!r.receipts) r.receipts = [];
+  r.receipts.push(x);
+  if (isPostedFin(r)) _postRevReceiptJournal(r, x);
+  saveDb();
+  closeModal('rev-receipt-modal');
+  renderRevenue();
+  toast('✅ Payment of GHS ' + fmt(amount) + ' recorded' + (revenueCreditOwing(r) > 0 ? ' · still owes GHS ' + fmt(revenueCreditOwing(r)) : ' · fully paid'));
+}
+function deleteRevReceipt(id, rid) {
+  if (!gsAllow('allowDeleteRevenue')) { toast('⛔ Deleting revenue is turned off in General Settings', 'error'); return; }
+  const r = (db.revenue || []).find(x => x.id === id);
+  if (!r || !confirm('Delete this payment?')) return;
+  r.receipts = (r.receipts || []).filter(x => x.id !== rid);
+  removeJournalEntriesFor('revreceipt', id + ':' + rid);
+  saveDb();
+  openRevReceiptModal(id);
+  renderRevenue();
+}
+
 function deleteRevenue(id) {
   if (!canEditCurrentPage('revenue')) { toast('⛔ You have view-only access to Revenue Tracker'); return; }
   if (!gsAllow('allowDeleteRevenue')) { toast('⛔ Deleting revenue is turned off in General Settings', 'error'); return; }
+  { const _r = db.revenue.find(r => r.id === id); (_r && _r.receipts || []).forEach(rc => removeJournalEntriesFor('revreceipt', id + ':' + rc.id)); }
   db.revenue = db.revenue.filter(r=>r.id!==id);
   removeJournalEntriesFor('revenue', id);
   saveDb();
@@ -23465,14 +23637,28 @@ function renderIncomeStatement() {
   // Tuition by term — linked to total bill (fees charged across all three terms)
   // Tuition is not date-filtered (it's a fee schedule, not a dated transaction)
   const tuition = {};
+  // Accrual basis: a term's fees are earned on the term's first day, so a term
+  // counts only when its first day falls inside the selected period.
+  const _isCal = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const _termStartIn = t => { const st = _isCal[t] && _isCal[t].start; return !st || (st <= today() && (!dateFrom || st >= dateFrom) && (!dateTo || st <= dateTo)); };
   TERMS.forEach(t => {
-    tuition[t] = admitted.reduce((sum,s) => sum + getStudentFee(s.id, t), 0);
+    tuition[t] = _termStartIn(t) ? admitted.reduce((sum,s) => sum + getStudentFee(s.id, t), 0) : 0;
+  });
+  // Per-term accrual figures (admission and feeding earned inside each term's part of the period)
+  const _accrT = {};
+  TERMS.forEach(t => {
+    const td = _isCal[t] || {};
+    if (!td.start || !td.end) { _accrT[t] = null; return; }
+    const f = [dateFrom, td.start].filter(Boolean).sort().pop();
+    const e = [dateTo, td.end].filter(Boolean).sort()[0];
+    _accrT[t] = f <= e ? accrualIncome(f, e) : { admission: 0, feeding: 0, feedingFromSchedule: false };
   });
 
   // Admissions collected — one-time registration fee plus any Revenue Tracker
   // entry filed under "Admission Fees" for that term, both date-filtered.
   const admissions = {};
   TERMS.forEach(t => {
+    if (_accrT[t]) { admissions[t] = _accrT[t].admission; return; } // earned when the student is saved as Admitted
     const fromReg = db.admissions.filter(a=>a.feeTerm===t && a.status!=='Scholarship' && a.status!=='Continuing' && inRange(a.date||a.admissionDate||'')).reduce((s,a)=>s+a.fee,0);
     const fromRev = db.revenue.filter(r=>r.term===t && r.cat==='Admission Fees' && inRange(r.date) && isPostedFin(r)).reduce((s,r)=>s+(r.amount||0),0);
     admissions[t] = fromReg + fromRev;
@@ -23507,7 +23693,9 @@ function renderIncomeStatement() {
     });
   });
   const feeding = {};
+  const _feedSched = TERMS.some(t => _accrT[t] && _accrT[t].feedingFromSchedule) || (() => { try { return accrualIncome('', '').feedingFromSchedule; } catch (e) { return false; } })();
   TERMS.forEach(t => {
+    if (_feedSched && _accrT[t]) { feeding[t] = _accrT[t].feeding; return; } // earned day by day from the feeding schedule
     const fromRev = db.revenue.filter(r=>r.term===t && r.cat==='Feeding Fees' && inRange(r.date) && isPostedFin(r)).reduce((s,r)=>s+(r.amount||0),0);
     feeding[t] = feedingFromSchedule[t] + fromRev;
   });
@@ -23574,6 +23762,7 @@ function renderIncomeStatement() {
       <div style="font-size:11px;color:var(--muted);font-style:italic">For the period: ${periodLabel}</div>
     </div>
     <div style="display:flex;justify-content:flex-end;padding:0 20px 4px">${termCols}</div>
+    <div style="padding:0 20px 6px;font-size:11px;color:var(--navy);font-weight:600">Prepared on the accrual basis — income is shown when earned (fees billed, credit sales made), not when the money is received.</div>
     <div class="is-section-label">REVENUE</div>
     ${Object.entries(revRows).map(([l,v])=>row(l,v)).join('')}
     ${row('TOTAL REVENUE', totalRevPerTerm, true)}
@@ -23591,8 +23780,7 @@ function renderIncomeStatement() {
       </div>
     </div>
     <div style="padding:10px 20px;font-size:11px;color:var(--muted)">
-      ℹ Revenue and Expense entries are filtered by their recorded date within the selected period. Tuition Fees reflect the total bill per term based on student admission status. Admissions reflect one-time admission fees within the period.
-    </div>
+      ℹ Accrual basis. Tuition Fees: each term's bill, counted from the term's first day. Admissions: the Fee Schedule admission fee, counted when the student is saved as Admitted (payments of it are not counted again). Feeding Fees: charged for each school day from the feeding schedule. Other revenue: by entry date, including items sold on credit. Expenses: by entry date.</div>
     ${carryForwardTotal > 0 ? `
     <div style="margin:0 20px 14px;padding:12px 16px;background:var(--cream2);border-radius:8px;border:1px dashed var(--gold)">
       <div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:6px">🔎 Why "Total Billed" on the Dashboard reads higher than Tuition Fees above</div>
@@ -50434,6 +50622,7 @@ function getChartOfAccounts() {
     { code:'1100', name:'School Fees Receivable',        type:'Asset', normal:'debit' },
     { code:'1110', name:'Feeding Fees Receivable',       type:'Asset', normal:'debit' },
     { code:'1120', name:'Admission Fees Receivable',     type:'Asset', normal:'debit' },
+    { code:'1130', name:'Other Receivables (Credit Sales)', type:'Asset', normal:'debit' },
     { code:'1200', name:'Inventory & Supplies',          type:'Asset', normal:'debit' },
     { code:'1250', name:'School Shop Inventory',          type:'Asset', normal:'debit' },
     { code:'1300', name:'Prepayments & Other Receivables',type:'Asset', normal:'debit' },
@@ -50447,13 +50636,13 @@ function getChartOfAccounts() {
     { code:'2020', name:'SSNIT & Pension Payable',        type:'Liability', normal:'credit' },
     { code:'2030', name:'PAYE Tax Payable',               type:'Liability', normal:'credit' },
     { code:'2040', name:'Accrued Salaries Payable',       type:'Liability', normal:'credit' },
-    { code:'2050', name:'Student Overpayments Payable',   type:'Liability', normal:'credit' },
+    { code:'2050', name:'Fees Received in Advance',       type:'Liability', normal:'credit' }, // overpayments & early payments, earned later
     { code:'2060', name:'Other Payables & Accruals',      type:'Liability', normal:'credit' },
     { code:'2100', name:'Loans / Bank Borrowings Payable',type:'Liability', normal:'credit' },
     // ── EQUITY (normal balance: Credit) ──
     { code:'3010', name:'Founder / Church Investment',    type:'Equity', normal:'credit' },
     { code:'3020', name:'Retained Earnings',              type:'Equity', normal:'credit' },
-    { code:'3030', name:'Accrued Fee Position Reserve',   type:'Equity', normal:'credit' }, // balancing side of the fees receivable / overpayment control entry
+    { code:'3030', name:'Fee Arrears Brought Forward',    type:'Equity', normal:'credit' }, // balancing side of the fees receivable / overpayment control entry
     { code:'3090', name:'Suspense / Adjustments',         type:'Equity', normal:'credit' },
     // ── REVENUE (normal balance: Credit) ──
     { code:'4010', name:'Tuition Fees',                   type:'Revenue', normal:'credit' },
@@ -50538,6 +50727,7 @@ function postJournalEntry(date, narration, lines, source, sourceId) {
 // Maps a payment mode/method to its Cash/Bank/MoMo GL account code.
 function cashAccountForMode(mode) {
   if (mode === 'Bank') return '1020';
+  if (mode === 'Credit') return '1130'; // sold on credit: Other Receivables until paid
   // Feeding budget and some forms use "Mobile Money"; trackers often use "MoMo"
   if (mode === 'MoMo' || mode === 'Mobile Money') return '1030';
   return '1010'; // Cash
@@ -50588,6 +50778,10 @@ function backfillJournalEntries() {
       { account: revenueAccountCode(r.cat), debit: 0, credit: r.amount }
     ], 'revenue', r.id);
     mark('revenue', r.id); posted++;
+  });
+  (db.revenue || []).forEach(r => {
+    if (!isPostedFin(r) || r.mode !== 'Credit') return;
+    (r.receipts || []).forEach(x => { if (!has('revreceipt', r.id + ':' + x.id)) { _postRevReceiptJournal(r, x); mark('revreceipt', r.id + ':' + x.id); posted++; } });
   });
 
   (db.expenses || []).forEach(e => {
@@ -50722,11 +50916,11 @@ function computeCashPosition(dataObj) {
     else feesCash += s.fee;
   });
   let revBank = 0, revMomo = 0, revCash = 0;
-  revenues.forEach(r => {
-    if (r.mode === 'Bank') revBank += r.amount || 0;
-    else if (r.mode === 'MoMo') revMomo += r.amount || 0;
-    else revCash += r.amount || 0;
-  });
+  revenues.forEach(r => revenueCashFlows(r).forEach(f => {
+    if (f.mode === 'Bank') revBank += f.amount;
+    else if (f.mode === 'MoMo') revMomo += f.amount;
+    else revCash += f.amount;
+  }));
   let expBank = 0, expMomo = 0, expCash = 0;
   expenses.forEach(e => {
     const paid = expenseCashPart(e);
@@ -57185,10 +57379,11 @@ function renderBankAccount() {
   const acctOf = bid => bid || defAcctId;
   const inAcct = bid => acctFil === 'ALL' || acctOf(bid) === acctFil;
 
-  (db.revenue || []).forEach(r => {
-    if (r.mode !== 'Bank' || !isPostedFin(r) || !inAcct(r.bankAccountId)) return;
-    rows.push({ date: r.date, desc: r.desc, ref: chequeRefText(r), chequeNo: r.chequeNo || '', amount: r.amount || 0, direction: 'in', source: 'revenue', sourceLabel: 'Revenue', notes: r.notes, bankAccountId: acctOf(r.bankAccountId) });
-  });
+  (db.revenue || []).forEach(r0 => revenueCashFlows(r0).forEach(f => {
+    const r = { date: f.date, desc: f.desc, chequeNo: f.chequeNo, bankAccountId: f.bankAccountId, notes: r0.notes, ref: r0.ref, mode: f.mode };
+    if (f.mode !== 'Bank' || !isPostedFin(r0) || !inAcct(r.bankAccountId)) return;
+    rows.push({ date: r.date, desc: r.desc, ref: chequeRefText(r), chequeNo: r.chequeNo || '', amount: f.amount || 0, direction: 'in', source: 'revenue', sourceLabel: 'Revenue', notes: r.notes, bankAccountId: acctOf(r.bankAccountId) });
+  }));
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || expenseCashPart(e) <= 0) return;
     rows.push({ date: e.date, desc: e.desc + (Array.isArray(e.accrued) ? ' (net pay)' : ''), ref: chequeRefText(e), chequeNo: e.chequeNo || '', amount: expenseCashPart(e), direction: 'out', source: 'expense', sourceLabel: 'Expense', notes: e.notes, bankAccountId: acctOf(e.bankAccountId) });
@@ -57475,9 +57670,8 @@ function bankAccountBalance(acctId) {
     .filter(b => b.bankAccountId === acctId && b.status !== 'pending')
     .reduce((sum, b) => sum + (b.direction === 'in' ? b.amount : -b.amount), 0);
 
-  const revIn = (db.revenue || [])
-    .filter(r => isPostedFin(r) && r.mode === 'Bank' && acctOf(r.bankAccountId) === acctId)
-    .reduce((a,r) => a + (r.amount||0), 0);
+  const revIn = (db.revenue || []).filter(r => isPostedFin(r))
+    .reduce((a, r) => a + revenueCashFlows(r).filter(f => f.mode === 'Bank' && acctOf(f.bankAccountId) === acctId).reduce((t, f) => t + f.amount, 0), 0);
 
   const expOut = (db.expenses || [])
     .filter(e => isPostedFin(e) && e.mode === 'Bank' && acctOf(e.bankAccountId) === acctId)
@@ -57859,13 +58053,14 @@ function buildBankCashBookRows(acctId, opts) {
   };
   const rows = [];
 
-  (db.revenue || []).forEach(r => {
-    if (r.mode !== 'Bank' || !isPostedFin(r) || !inAcct(r.bankAccountId) || !inRange(r.date)) return;
+  (db.revenue || []).forEach(r0 => revenueCashFlows(r0).forEach(f => {
+    if (f.mode !== 'Bank' || !isPostedFin(r0) || !inAcct(f.bankAccountId) || !inRange(f.date)) return;
+    const r = { chequeNo: f.chequeNo, ref: r0.ref, mode: 'Bank' };
     rows.push({
-      id: 'rev-' + r.id, date: r.date || '', desc: r.desc || 'Revenue', ref: chequeRefText(r), chequeNo: r.chequeNo || '',
-      amount: r.amount || 0, direction: 'in', source: 'revenue', sourceId: r.id
+      id: f.id, date: f.date || '', desc: f.desc || 'Revenue', ref: chequeRefText(r), chequeNo: f.chequeNo || '',
+      amount: f.amount || 0, direction: 'in', source: 'revenue', sourceId: r0.id
     });
-  });
+  }));
   (db.expenses || []).forEach(e => {
     if (e.mode !== 'Bank' || !isPostedFin(e) || !inAcct(e.bankAccountId) || !inRange(e.date) || expenseCashPart(e) <= 0) return;
     rows.push({
@@ -58379,7 +58574,7 @@ function runInternalBankReconciliation() {
   const fees = (db.txHistory || []).filter(t =>
     isApprovedFeeTx(t) && t.method === 'Bank' && { payment:1, adjustment_add:1, adjustment_sub:1, clear:1 }[t.type]
   ).reduce((a, t) => a + (t.amount || 0) * (t.type === 'adjustment_sub' || t.type === 'clear' ? -1 : 1), 0);
-  const rev = (db.revenue || []).filter(r => isPostedFin(r) && r.mode === 'Bank').reduce((a, r) => a + (r.amount || 0), 0);
+  const rev = (db.revenue || []).filter(r => isPostedFin(r)).reduce((a, r) => a + revenueCashFlows(r).filter(f => f.mode === 'Bank').reduce((t, f) => t + f.amount, 0), 0);
   const exp = (db.expenses || []).filter(e => isPostedFin(e) && e.mode === 'Bank').reduce((a, e) => a + expenseCashPart(e), 0)
     + (db.statutoryPayments || []).filter(sp => sp && sp.mode === 'Bank' && sp.status !== 'pending').reduce((a, sp) => a + (Number(sp.amount) || 0), 0);
   const led = (db.bankLedger || []).filter(b => b.status !== 'pending').reduce((a, b) => a + (b.direction === 'in' ? b.amount : -b.amount), 0);
@@ -58989,8 +59184,8 @@ function bsPositionFromLedger(dataObj, from, to) {
   const customCurrentAssets = customAccts.filter(a => a.type === 'Asset' && a.classification === 'current');
   const customCurrentAssetsTotal = customCurrentAssets.reduce((x, a) => x + g(a.code), 0);
   const cashAtBank = g('1020'), cashMoMo = g('1030'), cashInHand = g('1010');
-  const feesReceivable = g('1100'), feedingReceivable = g('1110'), admissionReceivable = g('1120');
-  const totalCurrent = inventory + shopInventory + cashAtBank + cashMoMo + cashInHand + feesReceivable + feedingReceivable + admissionReceivable + prepayments + customCurrentAssetsTotal;
+  const feesReceivable = g('1100'), feedingReceivable = g('1110'), admissionReceivable = g('1120'), creditSalesReceivable = g('1130');
+  const totalCurrent = inventory + shopInventory + cashAtBank + cashMoMo + cashInHand + feesReceivable + feedingReceivable + admissionReceivable + creditSalesReceivable + prepayments + customCurrentAssetsTotal;
   const totalAssets = totalNonCurrent + totalCurrent;
 
   const overpayments = g('2050'), ssnitPayable = g('2020'), payePayable = g('2030'), salariesPayable = g('2040');
@@ -59016,7 +59211,7 @@ function bsPositionFromLedger(dataObj, from, to) {
     landBuilding, furnitureFittings, computerEquipment, otherFixedAssets, accumDepreciation,
     customNonCurrentAssets, customNonCurrentAssetsTotal, totalNonCurrent,
     inventory, shopInventory, prepayments, customCurrentAssets, customCurrentAssetsTotal,
-    cashAtBank, cashMoMo, cashInHand, feesReceivable, feedingReceivable, admissionReceivable, totalCurrent, totalAssets,
+    cashAtBank, cashMoMo, cashInHand, feesReceivable, feedingReceivable, admissionReceivable, creditSalesReceivable, totalCurrent, totalAssets,
     overpayments, ssnitPayable, payePayable, salariesPayable, accountsPayable,
     loansPayable, otherPayables, customCurrentLiabs, customCurrentLiabsTotal,
     customNonCurrentLiabs, customNonCurrentLiabsTotal,
@@ -59074,6 +59269,53 @@ function bsMigrateManualFields() {
   return true;
 }
 
+// What the accrual adjustment needs, worked out from the student sub-ledgers.
+//   *Rec  = earned but not yet received (receivable)
+//   *Adv  = received but not yet earned (fees received in advance)
+//   *Adj  = earned − received (how far income moves from cash to accrual)
+// A term's fees are earned on its first day; a term with no dates set counts as begun.
+function termHasBegun(t, asOf) {
+  const td = (db.academicCalendar && db.academicCalendar.terms && db.academicCalendar.terms[t]) || {};
+  return !td.start || td.start <= (asOf || today());
+}
+function tuitionEarnedFor(studentId, asOf) {
+  return TERMS.reduce((a, t) => a + (termHasBegun(t, asOf) ? getStudentFee(studentId, t) : 0), 0);
+}
+function feeAccrualPosition() {
+  const q = n => Math.round((n || 0) * 100) / 100;
+  const p = { tuitionRec: 0, tuitionAdv: 0, tuitionAdj: 0, arrearsBF: 0, admRec: 0, admAdv: 0, admAdj: 0, feedRec: 0, feedAdv: 0, feedAdj: 0, feedTracker: 0 };
+  let feedGrossRec = 0, feedGrossAdv = 0, feedExpected = 0;
+  (db.admissions || []).forEach(st => {
+    const c = calcStudentStatus(st.id);
+    const cf = c.carryForward || 0;
+    const earned = tuitionEarnedFor(st.id);            // terms that have begun only
+    const bal = earned + cf - c.totalPaid;            // + owed / − paid in advance
+    p.tuitionAdj += earned - c.totalPaid;
+    p.arrearsBF += cf;
+    if (bal > 0) p.tuitionRec += bal; else if (bal < 0) p.tuitionAdv += -bal;
+    if (st.status === 'Admitted') {
+      const a = admissionFeeStatus(st.id);
+      if (a.due > 0) { p.admRec += a.owing; p.admAdv += Math.max(0, -a.bal); p.admAdj += a.due - a.paid; }
+    }
+    try {
+      if (typeof CLASSES !== 'undefined' && CLASSES.includes(st.cls)) {
+        const f = feedingCumulativeForStudent(st.cls, st.id, st.date || st.admissionDate || '');
+        feedGrossRec += f.outstanding || 0; feedGrossAdv += f.credit || 0; feedExpected += f.expected || 0;
+      }
+    } catch (e) { /* feeding not set up */ }
+  });
+  // Revenue Tracker "Feeding Fees" entries are feeding money received but not tied to a
+  // student's daily feeding record — they reduce the feeding receivable in total.
+  p.feedTracker = (db.revenue || []).filter(r => r.cat === 'Feeding Fees' && isPostedFin(r)).reduce((t, r) => t + (r.amount || 0), 0);
+  if (feedExpected > 0) { // feeding is charged from the feeding schedule
+    p.feedRec = Math.max(0, feedGrossRec - p.feedTracker);
+    p.feedAdv = feedGrossAdv + Math.max(0, p.feedTracker - feedGrossRec);
+    p.feedAdj = p.feedRec - p.feedAdv;
+  } // else no feeding rates are set: feeding money stays income when received
+  Object.keys(p).forEach(k => { p[k] = q(p[k]); });
+  return p;
+}
+
 function bsSyncControlAccounts() {
   const r2 = n => Math.round((n || 0) * 100) / 100;
   const sig = ls => ls.map(l => l.account + ':' + r2(l.debit) + ':' + r2(l.credit)).join('|');
@@ -59087,38 +59329,22 @@ function bsSyncControlAccounts() {
   };
   let changed = false;
 
-  // Student fees sub-ledger → 1100 / 2050 (balanced through 3030)
-  let rec = 0, over = 0;
-  (db.admissions || []).forEach(st => {
-    const b = calcStudentStatus(st.id).bal || 0;
-    if (b > 0) rec += b; else if (b < 0) over += -b;
-  });
-  rec = r2(rec); over = r2(over);
-  // Feeding arrears — same per-student figure the Feeding Revenue / Feeding Report pages show
-  let feedRec = 0;
-  try {
-    (db.admissions || []).forEach(st => {
-      if (!(typeof CLASSES !== 'undefined' && CLASSES.includes(st.cls))) return;
-      feedRec += feedingCumulativeForStudent(st.cls, st.id, st.date || st.admissionDate || '').outstanding || 0;
-    });
-  } catch (e) { console.warn('feeding receivable', e); }
-  feedRec = r2(feedRec);
-  // Admission fee still owed by newly admitted students (class admission fee less amount paid)
-  let admRec = 0;
-  (db.admissions || []).forEach(st => {
-    if (st.status !== 'Admitted') return;
-    admRec += admissionFeeStatus(st.id).owing; // admission form payment + Revenue Tracker entries
-  });
-  admRec = r2(admRec);
+  // ── ACCRUAL: fees are income when EARNED, not when received ──
+  // School fees are earned when each term starts, admission fees when the student is
+  // saved as Admitted, feeding fees day by day. The payment journals already credit
+  // the revenue accounts with cash received; this entry moves each revenue account
+  // to the amount earned (earned − received), puts unpaid amounts in the receivable
+  // accounts and money received early in 2050 Fees Received in Advance. Last year's
+  // arrears brought forward are not this year's income, so they sit against 3030.
+  const ap = feeAccrualPosition();
   const feeLines = [];
-  if (rec > 0)  feeLines.push({ account: '1100', debit: rec, credit: 0 });
-  if (feedRec > 0) feeLines.push({ account: '1110', debit: feedRec, credit: 0 });
-  if (admRec > 0)  feeLines.push({ account: '1120', debit: admRec, credit: 0 });
-  if (over > 0) feeLines.push({ account: '2050', debit: 0, credit: over });
-  const gap = r2(rec + feedRec + admRec - over);
-  if (gap > 0) feeLines.push({ account: '3030', debit: 0, credit: gap });
-  else if (gap < 0) feeLines.push({ account: '3030', debit: -gap, credit: 0 });
-  if (upsert('fees', 'Fees receivable & overpayments restated from student accounts', feeLines)) changed = true;
+  const dr = (account, amt) => { amt = r2(amt); if (amt > 0) feeLines.push({ account, debit: amt, credit: 0 }); else if (amt < 0) feeLines.push({ account, debit: 0, credit: -amt }); };
+  dr('1100', ap.tuitionRec); dr('1110', ap.feedRec); dr('1120', ap.admRec);
+  dr('2050', -(ap.tuitionAdv + ap.feedAdv + ap.admAdv));
+  dr('4010', -ap.tuitionAdj); dr(revenueAccountCode('Feeding Fees'), -ap.feedAdj); dr('4020', -ap.admAdj);
+  const resid = r2(feeLines.reduce((t, l) => t + l.debit - l.credit, 0));
+  dr('3030', -resid); // = last year's arrears brought forward (plus any rounding)
+  if (upsert('fees', 'Accrual adjustment: fees earned not yet received, and fees received in advance', feeLines)) changed = true;
 
   // Fixed-asset register → accumulated depreciation (re-stated at most once a day)
   let dep = 0, depSig = '';
@@ -59240,8 +59466,9 @@ function renderBalanceSheet() {
   const feesReceivable = glBal('1100');
   const feedingReceivable = glBal('1110');
   const admissionReceivable = glBal('1120');
+  const creditSalesReceivable = glBal('1130');
 
-  const totalCurrent = inventory + shopInventory + cashAtBank + cashMoMo + cashInHand + feesReceivable + feedingReceivable + admissionReceivable + prepayments + customCurrentAssetsTotal;
+  const totalCurrent = inventory + shopInventory + cashAtBank + cashMoMo + cashInHand + feesReceivable + feedingReceivable + admissionReceivable + creditSalesReceivable + prepayments + customCurrentAssetsTotal;
   const totalAssets  = totalNonCurrent + totalCurrent;
 
   // ── LIABILITIES ──────────────────────────────────────────
@@ -59518,6 +59745,13 @@ function renderBalanceSheet() {
               <span class="bs-amount" style="color:var(--amber)">GHS ${fmt(admissionReceivable)}</span>
             </div>
             <div class="bs-row">
+              <span>
+                🧾 Other Receivables — Credit Sales
+                <span style="font-size:10px;color:var(--muted)">(ledger 1130 · items sold on credit in Revenue Tracker, not yet paid)</span>
+              </span>
+              <span class="bs-amount" style="color:var(--amber)">GHS ${fmt(creditSalesReceivable)}</span>
+            </div>
+            <div class="bs-row">
               <span>Prepayments &amp; Other Receivables <span style="font-size:10px;color:var(--muted)">(ledger 1300 — click to post an adjustment)</span></span>
               ${mkEditable('bsPrepayments','bs-span-prepay')}
             </div>
@@ -59641,7 +59875,7 @@ function renderBalanceSheet() {
           <div class="card-body" style="padding:0">
             <div class="bs-row">
               <span>
-                Student Overpayments Payable
+                Fees Received in Advance <span style="font-size:10px;color:var(--muted)">(overpayments &amp; fees paid before they are earned)</span>
                 <span style="font-size:10px;color:var(--muted)">(ledger 2050 · refunds owed to students)</span>
               </span>
               <span class="bs-amount" style="color:var(--red)">GHS ${fmt(overpayments)}</span>
@@ -60081,7 +60315,10 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
   const admRegFees = _r2Mgmt(admitted.filter(a => (parseFloat(a.fee) || 0) > 0)
     .filter(a => type !== 'management' || inDateRange({ date: a.createdDate || a.appdate || a.date || a.admissionDate || '' }))
     .reduce((t, a) => t + (parseFloat(a.fee) || 0), 0));
-  const netSurplus    = totalPaid + totalRevenue + admRegFees - totalOutflow;
+  // ── Income on an ACCRUAL basis (earned, not received) ──
+  const accr = accrualIncome(type === 'management' ? dateFrom : '', type === 'management' ? dateTo : '');
+  const cashReceived = cashReceivedInRange(type === 'management' ? dateFrom : '', type === 'management' ? dateTo : '');
+  const netSurplus    = accr.total - totalOutflow;
 
   // Per-term fee rows
   const termRows = TERMS.map(term => {
@@ -60104,7 +60341,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
   const naClassRows = CLASSES.concat(Object.keys(naF.byClass).filter(c => CLASSES.indexOf(c) < 0)).filter(c => naF.byClass[c]).map(c => { const r = naF.byClass[c];
     return `<tr><td>${esc(c)}</td><td style="text-align:center">${r.count}</td><td style="text-align:center">${r.male}</td><td style="text-align:center">${r.female}</td><td style="text-align:right">${fmt(r.due)}</td><td style="text-align:right">${fmt(r.fees)}</td><td style="text-align:right;padding-right:20px;color:${r.owing > 0 ? 'var(--red)' : 'inherit'}">${fmt(r.owing)}</td></tr>`; }).join('');
   // ── Additional computed data for full template ──
-  const totalIncome     = totalPaid + totalRevenue + admRegFees;
+  const totalIncome     = accr.total;
   const pcIn  = pettyCash.filter(p => p.type === 'receipt' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
   const pcOut = pettyCash.filter(p => p.type === 'payment' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
   // Cash at Bank / MoMo / Hand — same automatic calculation used by the Balance Sheet, Cash
@@ -60140,8 +60377,9 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
 
   // Revenue breakdown
   const revByCategory = {};
-  revenues.forEach(r => { revByCategory[r.cat] = (revByCategory[r.cat]||0) + (r.amount||0); });
-  if (admRegFees > 0) revByCategory['Admission Fees'] = (revByCategory['Admission Fees'] || 0) + admRegFees;
+  Object.keys(accr.other).forEach(c => { revByCategory[c] = accr.other[c]; });
+  if (accr.feeding > 0) revByCategory['Feeding Fees'] = (revByCategory['Feeding Fees'] || 0) + accr.feeding;
+  if (accr.admission > 0) revByCategory['Admission Fees'] = accr.admission;
 
   // Financial ratios
   const staffCost = expByCategory['Payroll Expenses'] || 0;
@@ -60252,8 +60490,9 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
       <div class="card-header" style="background:var(--navy)">
         <span class="card-title" style="color:var(--gold2)">2 · Statement of Comprehensive Income</span>
       </div>
+      <div style="padding:8px 16px 0;font-size:11px;color:var(--muted)">Accrual basis — income is counted when earned: school fees when each term begins, admission fees when a student is admitted, feeding fees for each school day, other items on the date sold (cash or credit). Money received for fees already counted is not counted again.</div>
       <div class="is-section-label">INCOME</div>
-      <div class="is-row"><span>School Fees Collected</span><span style="color:var(--green);font-weight:600">${fmt(totalPaid)}</span></div>
+      <div class="is-row"><span>School Fees <span style="font-size:10px;color:var(--muted)">(earned — billed for terms begun)</span></span><span style="color:var(--green);font-weight:600">${fmt(accr.tuition)}</span></div>
       ${Object.entries(revByCategory).map(([cat,amt]) =>
         `<div class="is-row"><span>${cat}</span><span style="color:var(--green)">${fmt(amt)}</span></div>`
       ).join('')}
@@ -60315,6 +60554,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
           <tr><td style="padding-left:20px">Fees Receivable (Debtors)</td><td style="text-align:right;padding-right:20px">${fmt(sfp.feesReceivable)}</td></tr>
           <tr><td style="padding-left:20px">Feeding Fees Receivable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.feedingReceivable)}</td></tr>
           <tr><td style="padding-left:20px">Admission Fees Receivable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.admissionReceivable)}</td></tr>
+          <tr><td style="padding-left:20px">Other Receivables (Credit Sales)</td><td style="text-align:right;padding-right:20px">${fmt(sfp.creditSalesReceivable || 0)}</td></tr>
           <tr><td style="padding-left:20px">Prepayments</td><td style="text-align:right;padding-right:20px">${fmt(sfp.prepayments)}</td></tr>
           <tr><td style="padding-left:20px">Cash at Bank</td><td style="text-align:right;padding-right:20px">${fmt(sfp.cashAtBank)}</td></tr>
           <tr><td style="padding-left:20px">Mobile Money</td><td style="text-align:right;padding-right:20px">${fmt(sfp.cashMoMo)}</td></tr>
@@ -60332,7 +60572,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
         <thead><tr><th>LIABILITIES</th><th style="text-align:right;padding-right:20px">GHS</th></tr></thead>
         <tbody>
           <tr><td colspan="2" style="background:var(--cream2);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.4px">Current Liabilities</td></tr>
-          <tr><td style="padding-left:20px">Student Overpayments Payable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.overpayments)}</td></tr>
+          <tr><td style="padding-left:20px">Fees Received in Advance</td><td style="text-align:right;padding-right:20px">${fmt(sfp.overpayments)}</td></tr>
           <tr><td style="padding-left:20px">SSNIT Payable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.ssnitPayable)}</td></tr>
           <tr><td style="padding-left:20px">PAYE Payable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.payePayable)}</td></tr>
           <tr><td style="padding-left:20px">Salaries Payable</td><td style="text-align:right;padding-right:20px">${fmt(sfp.salariesPayable)}</td></tr>
@@ -60383,7 +60623,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
         <thead><tr><th>Description</th><th style="text-align:right;padding-right:20px">Amount (GHS)</th></tr></thead>
         <tbody>
           <tr><td>Opening Cash Balance <span style="font-size:10px;color:var(--muted)">(prior year closing)</span></td><td style="text-align:right;padding-right:20px" id="mgmt-opening-cash">⏳ Checking prior year…</td></tr>
-          <tr><td>Add: Cash Received During the Period</td><td style="text-align:right;padding-right:20px;color:var(--green)">${fmt(totalIncome)}</td></tr>
+          <tr><td>Add: Cash Received During the Period</td><td style="text-align:right;padding-right:20px;color:var(--green)">${fmt(cashReceived)}</td></tr>
           <tr><td>Less: Payments Made During the Period</td><td style="text-align:right;padding-right:20px;color:var(--red)">(${fmt(totalExpenses + pcOut)})</td></tr>
         </tbody>
         <tfoot><tr>
