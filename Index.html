@@ -10429,6 +10429,8 @@ async function executeCloseYear() {
     }] : [];
     newDb.nextPcId = _cyPettyCashBF > 0 ? 2 : 1;
     newDb.bankLedger = JSON.parse(JSON.stringify(db.bankLedger || []));
+    // The brought-forward entry below already includes each account's opening balance
+    (newDb.bankAccounts || []).forEach(a => { a.openingBalance = 0; });
     if (_cyBankBF !== 0) {
       const _cyBfBankId = 'BK-' + String((db.nextBankId||1)).padStart(4, '0');
       newDb.bankLedger.push({
@@ -50765,6 +50767,7 @@ function removeJournalEntriesFor(source, sourceId) {
 // source+sourceId first, so nothing already posted gets duplicated.
 function backfillJournalEntries() {
   if (!db.journalEntries) db.journalEntries = [];
+  try { syncOpeningJournal(); } catch (e) { console.warn('opening balances', e); }
   const existingKeys = new Set(db.journalEntries.map(je => je.source + '|' + je.sourceId));
   let posted = 0;
   const has = (source, id) => existingKeys.has(source + '|' + id);
@@ -50947,10 +50950,162 @@ function computeCashPosition(dataObj) {
     bankLedgerNet += b.direction === 'in' ? (b.amount || 0) : -(b.amount || 0);
   });
 
-  const bank = feesBank + revBank - expBank + bankLedgerNet;
-  const momo = feesMomo + revMomo - expMomo;
-  const hand = Math.max(0, feesCash + revCash - expCash + pcIn - pcOut);
+  // Opening balances (General Ledger → Opening Balances; bank accounts' own opening balance)
+  const _ob = (dataObj.openingBalances && dataObj.openingBalances.amounts) || {};
+  const obBank = (dataObj.bankAccounts || []).reduce((a, x) => a + (parseFloat(x.openingBalance) || 0), 0);
+  const bank = obBank + feesBank + revBank - expBank + bankLedgerNet;
+  const momo = (parseFloat(_ob['1030']) || 0) + feesMomo + revMomo - expMomo;
+  const hand = Math.max(0, (parseFloat(_ob['1010']) || 0) + feesCash + revCash - expCash + pcIn - pcOut);
   return { bank, momo, hand, total: bank + momo + hand };
+}
+
+// ══════════════ OPENING BALANCES ══════════════
+// One journal entry (source 'opening') dated the start of the year holds every
+// account's opening balance. Bank accounts keep their own opening balance (Bank
+// Account page) and are added up into 1020. Any difference between what is owned
+// and owed (assets − liabilities − capital − surplus b/f) goes to 3090 so the
+// ledger always balances, and is shown so it can be corrected.
+const OB_AUTO = {
+  '1100': 'worked out from student fee accounts', '1110': 'worked out from the feeding schedule',
+  '1120': 'worked out from admissions', '2050': 'worked out from student accounts',
+  '3030': 'last year\'s fee arrears (carried forward with students)', '1590': 'worked out from the Asset Management register',
+  '3090': 'balancing figure'
+};
+function obYearStart() {
+  const t1 = db.academicCalendar && db.academicCalendar.terms && db.academicCalendar.terms[TERMS[0]] && db.academicCalendar.terms[TERMS[0]].start;
+  if (t1) return t1;
+  const y = String(typeof ACTIVE_YEAR !== 'undefined' && ACTIVE_YEAR ? ACTIVE_YEAR : '').slice(0, 4);
+  return /^\d{4}$/.test(y) ? y + '-09-01' : today();
+}
+function obIsMigrationJE(je) {
+  return je.source === 'openingbalance' || (je.source === 'bsmanual' && /^Opening (fixed asset )?balance brought into ledger/.test(je.narration || ''));
+}
+function obAccounts() {
+  return getChartOfAccounts().filter(a => ['Asset', 'Liability', 'Equity'].includes(a.type) && (!a.isGroup || a.code === '1020'));
+}
+function obBankTotal() { return Math.round((db.bankAccounts || []).reduce((a, x) => a + (parseFloat(x.openingBalance) || 0), 0) * 100) / 100; }
+// Opening amount per account, on its normal side (positive = normal balance)
+function obCurrentAmounts() {
+  // saved opening balances + any opening amount brought in another way (e.g. a new custom account)
+  const out = Object.assign({}, (db.openingBalances && db.openingBalances.amounts) || {});
+  const accts = getChartOfAccounts();
+  (db.journalEntries || []).filter(obIsMigrationJE).forEach(je => (je.lines || []).forEach(l => {
+    if (l.account === '3090') return;
+    const a = accts.find(x => x.code === l.account); if (!a) return;
+    out[l.account] = (out[l.account] || 0) + (a.normal === 'debit' ? (l.debit || 0) - (l.credit || 0) : (l.credit || 0) - (l.debit || 0));
+  }));
+  if (parseFloat(db.churchInvestment || 0)) out['3010'] = (out['3010'] || 0) + parseFloat(db.churchInvestment || 0);
+  if (parseFloat(db.bsRetainedBF || 0)) out['3020'] = (out['3020'] || 0) + parseFloat(db.bsRetainedBF || 0);
+  return out;
+}
+// The journal lines for a set of opening amounts (+ bank total), balanced through 3090
+function obLines(amounts, bankTotal) {
+  const accts = getChartOfAccounts();
+  const lines = [];
+  const push = (code, amt) => {
+    const a = accts.find(x => x.code === code); if (!a) return;
+    amt = Math.round((parseFloat(amt) || 0) * 100) / 100; if (!amt) return;
+    const dr = (a.normal === 'debit') === (amt > 0);
+    lines.push({ account: code, debit: dr ? Math.abs(amt) : 0, credit: dr ? 0 : Math.abs(amt) });
+  };
+  Object.keys(amounts || {}).forEach(code => { if (code !== '1020' && code !== '3090' && !OB_AUTO[code]) push(code, amounts[code]); });
+  push('1020', bankTotal);
+  const diff = Math.round(lines.reduce((t, l) => t + l.debit - l.credit, 0) * 100) / 100;
+  if (diff) lines.push({ account: '3090', debit: diff < 0 ? -diff : 0, credit: diff > 0 ? diff : 0 });
+  return { lines, diff };
+}
+// Keeps the 'opening' journal entry in step with the saved opening balances.
+function syncOpeningJournal() {
+  if (!db.journalEntries) db.journalEntries = [];
+  const ob = db.openingBalances;
+  const { lines } = obLines(ob ? ob.amounts : {}, obBankTotal());
+  const date = (ob && ob.asOf) || obYearStart();
+  const narr = 'Opening balances as at ' + date;
+  const sig = ls => ls.map(l => l.account + ':' + l.debit + ':' + l.credit).sort().join('|');
+  const cur = db.journalEntries.filter(je => je.source === 'opening');
+  if (cur.length === 1 && cur[0].date === date && sig(cur[0].lines || []) === sig(lines)) return false;
+  if (!cur.length && !lines.length) return false;
+  removeJournalEntriesFor('opening', 'year');
+  db.journalEntries = db.journalEntries.filter(je => je.source !== 'opening');
+  if (lines.length) postJournalEntry(date, narr, lines, 'opening', 'year');
+  return true;
+}
+function openOpeningBalances() {
+  if (!canEditCurrentPage('generalledger') && !canEditCurrentPage('balancesheet')) { toast('⛔ You have view-only access to the ledger'); return; }
+  let m = document.getElementById('ob-modal');
+  if (!m) { m = document.createElement('div'); m.id = 'ob-modal'; m.className = 'modal-overlay'; document.body.appendChild(m); }
+  const amounts = obCurrentAmounts();
+  const asOf = (db.openingBalances && db.openingBalances.asOf) || obYearStart();
+  const canSave = currentUser && ['Admin', 'Bursar'].includes(currentUser.role);
+  const groups = ['Asset', 'Liability', 'Equity'].map(type => {
+    const rows = obAccounts().filter(a => a.type === type).map(a => {
+      if (a.code === '1020') {
+        const banks = (db.bankAccounts || []).map(b => `<tr><td style="padding-left:26px;color:var(--muted)">↳ ${esc(b.name || b.id)}${b.bankName ? ' · ' + esc(b.bankName) : ''}</td><td></td><td><input type="number" step="0.01" class="ob-bank" data-id="${esc(b.id)}" value="${parseFloat(b.openingBalance) || ''}" oninput="obRecalc()" ${canSave ? '' : 'disabled'} style="width:140px;text-align:right"></td></tr>`).join('');
+        return `<tr><td>${a.code} — ${esc(a.name)}</td><td style="font-size:10.5px;color:var(--muted)">total of the bank accounts below</td><td style="text-align:right;font-weight:600" id="ob-bank-total">${fmt(obBankTotal())}</td></tr>${banks}`;
+      }
+      if (OB_AUTO[a.code]) return `<tr style="opacity:.6"><td>${a.code} — ${esc(a.name)}</td><td style="font-size:10.5px;color:var(--muted)">${esc(OB_AUTO[a.code])}</td><td style="text-align:right;font-size:11px">automatic</td></tr>`;
+      const v = amounts[a.code] ? Math.round(amounts[a.code] * 100) / 100 : '';
+      const hint = a.code === '1590' ? '' : a.code === '3010' ? 'opening capital / fund' : a.code === '3020' ? 'accumulated surplus (deficit) from earlier years — negative for a deficit' : a.normal === 'debit' && a.type !== 'Asset' ? '' : '';
+      return `<tr><td>${a.code} — ${esc(a.name)}</td><td style="font-size:10.5px;color:var(--muted)">${hint}</td><td><input type="number" step="0.01" class="ob-amt" data-code="${a.code}" value="${v}" oninput="obRecalc()" ${canSave ? '' : 'disabled'} style="width:140px;text-align:right"></td></tr>`;
+    }).join('');
+    return `<tr><td colspan="3" style="background:var(--cream2);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.5px">${type === 'Liability' ? 'Liabilities' : type + (type === 'Equity' ? '' : 's')}</td></tr>${rows}`;
+  }).join('');
+  m.innerHTML = `<div class="modal" style="max-width:760px">
+    <div class="modal-header"><span class="modal-title">📂 Opening Balances</span><button class="modal-close" onclick="closeModal('ob-modal')">✕</button></div>
+    <div class="modal-body" style="padding:16px 20px;max-height:70vh;overflow:auto">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <label style="font-size:12px;font-weight:600">Balances as at</label>
+        <input type="date" id="ob-asof" value="${asOf}" ${canSave ? '' : 'disabled'}>
+        <span style="font-size:11px;color:var(--muted)">Usually the first day of the academic year. Enter what each account held on that day.</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">Income and expense accounts always start the year at zero. Accounts marked <i>automatic</i> are worked out from the student, feeding and asset records.</div>
+      <table><thead><tr><th>Account</th><th></th><th style="text-align:right">Opening balance (GHS)</th></tr></thead><tbody>${groups}</tbody></table>
+      <div id="ob-check" style="margin-top:12px"></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('ob-modal')">Close</button>${canSave ? '<button class="btn btn-gold" onclick="saveOpeningBalances()">💾 Save opening balances</button>' : '<span style="font-size:11px;color:var(--muted)">Only Admin or Bursar can change opening balances</span>'}</div>
+  </div>`;
+  m.classList.add('open');
+  obRecalc();
+}
+function _obReadForm() {
+  const amounts = {};
+  document.querySelectorAll('#ob-modal .ob-amt').forEach(i => { const v = parseFloat(i.value); if (v) amounts[i.dataset.code] = Math.round(v * 100) / 100; });
+  let bank = 0; document.querySelectorAll('#ob-modal .ob-bank').forEach(i => { bank += parseFloat(i.value) || 0; });
+  return { amounts, bank: Math.round(bank * 100) / 100 };
+}
+function obRecalc() {
+  const f = _obReadForm();
+  const bt = document.getElementById('ob-bank-total'); if (bt) bt.textContent = fmt(f.bank);
+  const accts = getChartOfAccounts();
+  let assets = f.bank, liab = 0, eq = 0;
+  Object.keys(f.amounts).forEach(c => { const a = accts.find(x => x.code === c); if (!a) return; const v = f.amounts[c];
+    if (a.type === 'Asset') assets += a.normal === 'debit' ? v : -v; else if (a.type === 'Liability') liab += v; else eq += v; });
+  const diff = Math.round((assets - liab - eq) * 100) / 100;
+  const box = document.getElementById('ob-check'); if (!box) return;
+  box.innerHTML = `<div style="padding:10px 14px;border-radius:8px;background:${Math.abs(diff) < 0.005 ? 'var(--green-light,#e6f4ea)' : 'var(--amber-light)'};font-size:12.5px">
+    Assets GHS ${fmt(assets)} − Liabilities GHS ${fmt(liab)} = <b>GHS ${fmt(assets - liab)}</b> · Capital + surplus b/f GHS ${fmt(eq)}<br>
+    ${Math.abs(diff) < 0.005 ? '✅ Opening balances balance.' : `⚠ Difference GHS ${fmt(Math.abs(diff))} — it will be held in <b>3090 Suspense / Adjustments</b> until corrected. Most schools enter the difference as Accumulated Surplus b/f (3020).`}</div>`;
+}
+function saveOpeningBalances() {
+  if (!requireRole('Admin', 'Bursar')) return;
+  const f = _obReadForm();
+  const asOf = (document.getElementById('ob-asof') || {}).value || obYearStart();
+  document.querySelectorAll('#ob-modal .ob-bank').forEach(i => {
+    const b = (db.bankAccounts || []).find(x => x.id === i.dataset.id); if (b) b.openingBalance = Math.round((parseFloat(i.value) || 0) * 100) / 100;
+  });
+  // These figures replace any opening amounts brought in earlier
+  db.journalEntries = (db.journalEntries || []).filter(je => !obIsMigrationJE(je));
+  db.churchInvestment = 0; db.bsRetainedBF = 0;
+  db.openingBalances = { asOf, amounts: f.amounts, by: currentUser.username, at: new Date().toISOString() };
+  syncOpeningJournal();
+  try { bsMirrorManualFields(); } catch (e) {}
+  saveDb();
+  try { logUsage && logUsage('Opening balances saved as at ' + asOf); } catch (e) {}
+  closeModal('ob-modal');
+  toast('✅ Opening balances saved as at ' + asOf);
+  if (document.getElementById('gl-inner')) renderGeneralLedger();
+  if (document.getElementById('tb-inner')) renderTrialBalance();
+  try { if (typeof renderBalanceSheet === 'function' && document.getElementById('page-balancesheet') && document.getElementById('page-balancesheet').classList.contains('active')) renderBalanceSheet(); } catch (e) {}
 }
 
 // ══════════════ GENERAL LEDGER ══════════════
@@ -51218,17 +51373,24 @@ function renderGeneralLedger() {
   } else {
     const acct = accounts.find(a => a.code === acctFilter);
     // Collect every line touching this account, across every journal entry, in date order
-    const rows = [];
+    const allRows = [];
     entries.forEach(je => {
       (je.lines || []).forEach(l => {
         if (l.account === acctFilter && (l.debit || l.credit)) {
-          rows.push({ date: je.date, ref: je.ref, narration: je.narration, debit: l.debit||0, credit: l.credit||0, source: je.source });
+          allRows.push({ date: je.date, ref: je.ref, narration: je.narration, debit: l.debit||0, credit: l.credit||0, source: je.source });
         }
       });
     });
-    rows.sort((a,b) => (a.date||'').localeCompare(b.date||''));
-    let running = 0;
+    allRows.sort((a,b) => (a.date||'').localeCompare(b.date||'') || ((b.source === 'opening') - (a.source === 'opening')));
     const isDebitNormal = acct.normal === 'debit';
+    const _net = r => isDebitNormal ? (r.debit - r.credit) : (r.credit - r.debit);
+    // Balance brought forward: the opening balance, plus everything before the From date
+    const glFrom = (document.getElementById('gl-from') || {}).value || '';
+    const glTo = (document.getElementById('gl-to') || {}).value || '';
+    const isBf = r => r.source === 'opening' || (glFrom && (r.date || '') < glFrom);
+    const openingBal = allRows.filter(isBf).reduce((a, r) => a + _net(r), 0);
+    const rows = allRows.filter(r => !isBf(r) && (!glTo || (r.date || '') <= glTo));
+    let running = openingBal;
     // Running balance must be computed across the FULL set, in order, before
     // paginating — otherwise page 2 onward would show a balance that restarts
     // from zero instead of carrying on from the previous page.
@@ -51238,7 +51400,8 @@ function renderGeneralLedger() {
     });
 
     const pg = paginate(rows, _glPage);
-    const rowsHtml = pg.items.map(r => {
+    const bfRow = `<tr style="background:var(--cream2);font-weight:600"><td>${glFrom || ((db.openingBalances && db.openingBalances.asOf) || obYearStart())}</td><td></td><td>Opening balance b/f${glFrom ? ' (balance before ' + glFrom + ')' : ''}</td><td></td><td></td><td style="color:var(--navy)">${fmt(openingBal)}</td></tr>`;
+    const rowsHtml = (pg.page <= 1 ? bfRow : '') + pg.items.map(r => {
       return `<tr>
         <td>${r.date || '—'}</td>
         <td style="font-family:monospace;font-size:11px;color:var(--muted)">${r.ref}</td>
@@ -51247,13 +51410,14 @@ function renderGeneralLedger() {
         <td>${r.credit ? fmt(r.credit) : ''}</td>
         <td style="font-weight:600;color:var(--navy)">${fmt(r.balance)}</td>
       </tr>`;
-    }).join('') || '<tr><td colspan="6" class="empty-state">No transactions posted to this account yet.</td></tr>';
+    }).join('') + (rows.length ? '' : '<tr><td colspan="6" class="empty-state">No transactions in this period.</td></tr>');
 
     const totalDebit  = rows.reduce((a,r) => a+r.debit, 0);
     const totalCredit = rows.reduce((a,r) => a+r.credit, 0);
 
     bodyHtml = `
-      <div class="kpi-grid kpi-grid-3" style="margin-bottom:16px">
+      <div class="kpi-grid" style="margin-bottom:16px;grid-template-columns:repeat(4,1fr)">
+        <div class="kpi-card"><div class="kpi-label">Opening Balance b/f</div><div class="kpi-value">GHS ${fmt(openingBal)}</div></div>
         <div class="kpi-card"><div class="kpi-label">Total Debits</div><div class="kpi-value">GHS ${fmt(totalDebit)}</div></div>
         <div class="kpi-card"><div class="kpi-label">Total Credits</div><div class="kpi-value">GHS ${fmt(totalCredit)}</div></div>
         <div class="kpi-card navy"><div class="kpi-label">Closing Balance (${acct.normal} normal)</div><div class="kpi-value">GHS ${fmt(running)}</div></div>
@@ -51299,6 +51463,7 @@ function renderGeneralLedger() {
         <div class="section-sub">Every double-entry posting, grouped by account</div>
       </div>
       <div style="display:flex;gap:8px">
+        <button class="btn btn-outline" onclick="openOpeningBalances()">📂 Opening Balances</button>
         ${canEdit ? `<button class="btn btn-outline" onclick="manualSyncLedger()">🔄 Sync Missing Postings</button>
         <button class="btn btn-primary" onclick="openManualJournalModal()">+ Manual Journal Entry</button>` : ''}
       </div>
@@ -51312,6 +51477,8 @@ function renderGeneralLedger() {
           <option value="">— Select an account —</option>
           ${acctOptionsHtml}
         </select>
+        <label style="font-size:11px;color:var(--muted)">From</label><input type="date" id="gl-from" value="${(document.getElementById('gl-from') || {}).value || ''}" onchange="_glPage=1;renderGeneralLedger()">
+        <label style="font-size:11px;color:var(--muted)">To</label><input type="date" id="gl-to" value="${(document.getElementById('gl-to') || {}).value || ''}" onchange="_glPage=1;renderGeneralLedger()">
         <div class="spacer"></div>
         <span style="font-size:12px;color:var(--muted)">${entries.length} journal entries posted (all accounts)</span>
       </div>
@@ -51480,11 +51647,13 @@ function renderTrialBalance() {
   const balances = {}; // code -> {debit, credit}
   accounts.forEach(a => { balances[a.code] = { debit: 0, credit: 0 }; });
 
+  const openings = {}; // code -> opening balance (normal side)
   entries.forEach(je => {
     (je.lines || []).forEach(l => {
       if (!balances[l.account]) balances[l.account] = { debit: 0, credit: 0 };
       balances[l.account].debit  += l.debit  || 0;
       balances[l.account].credit += l.credit || 0;
+      if (je.source === 'opening') { const a = accounts.find(x => x.code === l.account); if (a) openings[l.account] = (openings[l.account] || 0) + (a.normal === 'debit' ? (l.debit || 0) - (l.credit || 0) : (l.credit || 0) - (l.debit || 0)); }
     });
   });
 
@@ -51503,10 +51672,10 @@ function renderTrialBalance() {
       const creditColFinal = net >= 0 ? (a.normal==='credit' ? net : 0) : (a.normal==='debit' ? Math.abs(net) : 0);
       grandDebit  += debitColFinal;
       grandCredit += creditColFinal;
-      return `<tr><td>${a.code}</td><td>${esc(a.name)}</td><td style="text-align:right">${debitColFinal ? fmt(debitColFinal) : ''}</td><td style="text-align:right">${creditColFinal ? fmt(creditColFinal) : ''}</td></tr>`;
+      return `<tr><td>${a.code}</td><td>${esc(a.name)}</td><td style="text-align:right;color:var(--muted)">${openings[a.code] ? fmt(openings[a.code]) : ''}</td><td style="text-align:right">${debitColFinal ? fmt(debitColFinal) : ''}</td><td style="text-align:right">${creditColFinal ? fmt(creditColFinal) : ''}</td></tr>`;
     }).filter(Boolean).join('');
     if (!rows) return '';
-    return `<tr><td colspan="4" style="background:var(--cream2);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.5px">${type}s</td></tr>${rows}`;
+    return `<tr><td colspan="5" style="background:var(--cream2);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.5px">${({Asset:'Assets',Liability:'Liabilities',Equity:'Equity',Revenue:'Revenue',Expense:'Expenses'})[type] || type}</td></tr>${rows}`;
   }).join('');
 
   const balanced = Math.abs(grandDebit - grandCredit) < 0.5;
@@ -51524,6 +51693,7 @@ function renderTrialBalance() {
         <label style="font-size:11px;color:var(--muted);font-weight:600">As at:</label>
         <input type="date" id="tb-asat-date" value="${asAtDate}" style="font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-family:inherit" onchange="renderTrialBalance()">
         ${asAtDate ? `<button class="btn btn-outline btn-sm" onclick="document.getElementById('tb-asat-date').value='';renderTrialBalance()">✕ Clear</button>` : ''}
+        <button class="btn btn-outline" onclick="openOpeningBalances()">📂 Opening Balances</button>
         <button class="btn btn-outline" onclick="manualSyncLedger()">🔄 Sync Missing Postings</button>
         <button class="btn btn-outline" onclick="openInvariantReport()">🔍 Integrity</button>
         <button class="btn btn-outline" onclick="openReportPrintSettings('trialbalance')">🖨️ Print / PDF</button>
@@ -51544,11 +51714,11 @@ function renderTrialBalance() {
 
     <div class="card">
       <table>
-        <thead><tr><th>Code</th><th>Account</th><th style="text-align:right">Debit (GHS)</th><th style="text-align:right">Credit (GHS)</th></tr></thead>
-        <tbody>${sections || '<tr><td colspan="4" class="empty-state">No journal entries posted yet — the Trial Balance will populate as transactions are recorded.</td></tr>'}</tbody>
+        <thead><tr><th>Code</th><th>Account</th><th style="text-align:right">Opening Balance (GHS)</th><th style="text-align:right">Debit (GHS)</th><th style="text-align:right">Credit (GHS)</th></tr></thead>
+        <tbody>${sections || '<tr><td colspan="5" class="empty-state">No journal entries posted yet — the Trial Balance will populate as transactions are recorded.</td></tr>'}</tbody>
         <tfoot>
           <tr class="tb-total-row" style="font-weight:700;background:var(--navy)!important;color:var(--gold2)!important;border-top:3px solid var(--gold)">
-            <td colspan="2" style="background:var(--navy)!important;color:var(--gold2)!important;padding:12px 14px;font-size:13px">TOTAL</td>
+            <td colspan="3" style="background:var(--navy)!important;color:var(--gold2)!important;padding:12px 14px;font-size:13px">TOTAL <span style="font-size:10px;font-weight:400;opacity:.8">(Debit / Credit columns are closing balances, opening included)</span></td>
             <td style="background:var(--navy)!important;color:var(--gold2)!important;padding:12px 14px;font-size:13px;text-align:right">${fmt(grandDebit)}</td>
             <td style="background:var(--navy)!important;color:var(--gold2)!important;padding:12px 14px;font-size:13px;text-align:right">${fmt(grandCredit)}</td>
           </tr>
@@ -57757,6 +57927,7 @@ function saveBankAccount() {
     toast('✅ Bank account added');
   }
 
+  try { syncOpeningJournal(); } catch (e) {}
   saveDb();
   closeModal('bank-account-edit-modal');
   try { renderBankAccountsList(); } catch (e) {}
@@ -59199,9 +59370,10 @@ function bsPositionFromLedger(dataObj, from, to) {
   const totalLiabilities = totalCurrentLiab + totalNonCurrentLiab;
   const netAssets = totalAssets - totalLiabilities;
 
-  const churchInvestment = parseFloat(dataObj.churchInvestment || 0);
-  const retainedBF = parseFloat(dataObj.bsRetainedBF || 0);
-  const ledgerEquityAdj = g('3010') + g('3020') + g('3030') + g('3090');
+  // Capital and surplus b/f: the old manual fields plus their ledger accounts (opening balances post there)
+  const churchInvestment = parseFloat(dataObj.churchInvestment || 0) + g('3010');
+  const retainedBF = parseFloat(dataObj.bsRetainedBF || 0) + g('3020');
+  const ledgerEquityAdj = g('3030') + g('3090');
   const netSurplusCurrentYear = revenue - expense;
   const totalEquity = churchInvestment + retainedBF + ledgerEquityAdj + netSurplusCurrentYear;
   const diff = Math.abs(netAssets - totalEquity);
@@ -59507,11 +59679,11 @@ function renderBalanceSheet() {
 
   // ── EQUITY ──────────────────────────────────────────────
   // Opening Fund / Capital (Church / Founder Investment) — inherently a one-time manual entry
-  const churchInvestment = parseFloat(db.churchInvestment || 0);
+  const churchInvestment = parseFloat(db.churchInvestment || 0) + glBal('3010'); // manual field + opening balance in ledger 3010
 
   // Accumulated Surplus / (Deficit) brought forward — auto-rolled-forward at year-close time
   // (see executeCloseYear), so this is only ever manual the very first year a school uses this.
-  const retainedBF = parseFloat(db.bsRetainedBF || 0);
+  const retainedBF = parseFloat(db.bsRetainedBF || 0) + glBal('3020'); // manual field + opening balance in ledger 3020
 
   // Current Year Net Surplus / (Deficit) — from the ledger's revenue & expense accounts
   const totalFeesColl = bsView.pl['4010'] || 0;
@@ -59522,7 +59694,7 @@ function renderBalanceSheet() {
   const netSurplusCurrentYear = bsView.surplus;
   // Other equity accounts that carry ledger balances (opening capital / reserves posted by journal,
   // the accrued-fee reserve and the suspense/adjustment account used by balance-sheet adjustments)
-  const ledgerEquityAdj = glBal('3010') + glBal('3020') + glBal('3030') + glBal('3090');
+  const ledgerEquityAdj = glBal('3030') + glBal('3090');
 
   const totalEquity = churchInvestment + retainedBF + ledgerEquityAdj + netSurplusCurrentYear;
 
@@ -59833,7 +60005,7 @@ function renderBalanceSheet() {
             <div class="bs-row">
               <span>
                 Reserves &amp; ledger adjustments
-                <span style="font-size:10px;color:var(--muted)">(ledger 3010 / 3020 / 3030 accrued fee reserve / 3090 suspense)</span>
+                <span style="font-size:10px;color:var(--muted)">(ledger 3030 fee arrears b/f / 3090 suspense &amp; opening-balance difference)</span>
               </span>
               <span class="bs-amount">${ledgerEquityAdj < 0 ? '(' : ''}GHS ${fmt(Math.abs(ledgerEquityAdj))}${ledgerEquityAdj < 0 ? ')' : ''}</span>
             </div>
@@ -60192,6 +60364,7 @@ function bsEditInventory(spanEl) {
 }
 
 function bsEditChurchInvestment(spanEl) {
+  if (db.openingBalances) { openOpeningBalances(); return; } // capital is now an opening balance in ledger 3010
   const current = parseFloat(db.churchInvestment || 0);
   const inp = document.createElement('input');
   inp.type = 'number'; inp.min = '0'; inp.step = '0.01';
@@ -60210,6 +60383,7 @@ function bsEditChurchInvestment(spanEl) {
 
 // Generic inline-edit for manual Balance Sheet fields (liabilities, equity, etc.)
 function bsEditManual(dbKey, spanId, allowNeg) {
+  if (dbKey === 'bsRetainedBF' && db.openingBalances) { openOpeningBalances(); return; } // now an opening balance in ledger 3020
   const spanEl = document.getElementById(spanId);
   if (!spanEl) return;
   const current = BS_MANUAL_ACCOUNTS[dbKey] ? getAccountLedgerBalance(BS_MANUAL_ACCOUNTS[dbKey]) : parseFloat(db[dbKey] || 0);
