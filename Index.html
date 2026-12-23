@@ -7449,7 +7449,7 @@
       <div class="form-group"><label>Phone 1 *</label><input id="adm-phone1" placeholder="0XX XXX XXXX"></div>
       <div class="form-group"><label>Phone 2</label><input id="adm-phone2"></div>
       <div class="form-group"><label>Email</label><input type="email" id="adm-email"></div>
-      <div class="form-group" id="adm-fee-wrap"><label>Admission Fee Paid (GHS)</label><input type="number" id="adm-fee" placeholder="580"></div>
+      <div class="form-group" id="adm-fee-wrap"><label>Admission Fee Paid Now (GHS)</label><input type="number" id="adm-fee" placeholder="0.00" min="0" oninput="this.dataset.touched='1';admFeeDueInfo()"><div id="adm-fee-due-info" style="font-size:11.5px;margin-top:5px;line-height:1.45"></div></div>
       <div class="form-group" id="adm-fee-mode-wrap"><label>Admission Fee Payment Mode</label>
         <select id="adm-fee-mode" onchange="toggleBankAcctField('adm-fee-mode','adm-fee-bankacct-wrap','adm-fee-bankacct-sel')">
           <option value="Cash">💵 Cash</option>
@@ -7712,6 +7712,7 @@
           oninput="ssFilter('rev')" onfocus="ssFilter('rev')" onblur="setTimeout(()=>ssClose('rev'),150)">
         <input type="hidden" id="rev-student-sel">
         <div class="ss-list" id="rev-student-list"></div>
+        <div id="rev-adm-owing" style="font-size:11.5px;margin-top:5px"></div>
       </div>
       <div class="form-group"><label>Description / Payer *</label><input id="rev-desc" placeholder="e.g. Mrs Adjoa Mensah"></div>
       <div class="form-group"><label>Reference No.</label><input id="rev-ref" placeholder="e.g. RCV-001"></div>
@@ -15435,6 +15436,96 @@ function getStudentAdmissionFeeTotal(studentId, dataObj) {
     .reduce((sum, r) => sum + (r.amount || 0), 0);
   return { total: base + topUps, base, topUps };
 }
+// ── New Additions (newly admitted students) per term ──
+// A "new addition" is a student whose record status is Admitted or Scholarship
+// (Continuing = came from last year, Pending = not yet admitted). The term is the
+// student's admission term (feeTerm), or the term their admission date falls in.
+const NEW_ADD_STATUSES = ['Admitted', 'Scholarship', 'Withdrawn'];
+function _r2Mgmt(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function newAdditionTerm(a, d) {
+  if (a.feeTerm && TERMS.indexOf(a.feeTerm) >= 0) return a.feeTerm;
+  const dt = String(a.date || a.admissionDate || '').slice(0, 10);
+  return dt ? termForDate(dt) : TERMS[0];
+}
+function newAdditionsSummary(dataObj) {
+  const d = dataObj || db;
+  const out = {};
+  TERMS.forEach(t => { out[t] = { term: t, count: 0, male: 0, female: 0, withdrawn: 0, scholarship: 0, fees: 0, due: 0, owing: 0, byClass: {}, students: [] }; });
+  (d.admissions || []).forEach(a => {
+    if (!a || NEW_ADD_STATUSES.indexOf(a.status) < 0) return;
+    const t = newAdditionTerm(a, d);
+    const row = out[t]; if (!row) return;
+    row.count++;
+    if (a.gender === 'Male') row.male++; else if (a.gender === 'Female') row.female++;
+    if (a.status === 'Withdrawn') row.withdrawn++;
+    if (a.status === 'Scholarship') row.scholarship++;
+    const fee = getStudentAdmissionFeeTotal(a.id, d).total; // what was actually received (0 when none recorded)
+    row.fees += fee;
+    const _st = admissionFeeStatus(a.id, d); row.due += _st.due; row.owing += _st.owing;
+    const c = a.cls || 'Unassigned';
+    if (!row.byClass[c]) row.byClass[c] = { count: 0, male: 0, female: 0, fees: 0, due: 0, owing: 0 };
+    row.byClass[c].count++; row.byClass[c].fees += fee; row.byClass[c].due += _st.due; row.byClass[c].owing += _st.owing;
+    if (a.gender === 'Male') row.byClass[c].male++; else if (a.gender === 'Female') row.byClass[c].female++;
+    row.students.push(a);
+  });
+  const _q = n => Math.round(n * 100) / 100;
+  TERMS.forEach(t => { const o = out[t]; o.fees = _q(o.fees); o.due = _q(o.due); o.owing = _q(o.owing); Object.values(o.byClass).forEach(c => { c.fees = _q(c.fees); c.due = _q(c.due); c.owing = _q(c.owing); }); });
+  return out;
+}
+// The term the Management Accounts report is about: the term of the chosen
+// date range, otherwise the term running today, otherwise the latest term begun.
+function reportFocusTerm(dateFrom, dateTo) {
+  const pick = dateTo || dateFrom;
+  if (pick) return termForDate(pick);
+  const terms = (db.academicCalendar && db.academicCalendar.terms) || {};
+  const td = today();
+  let last = null;
+  TERMS.forEach(t => {
+    const x = terms[t];
+    if (x && x.start && x.start <= td) { if (x.end && td <= x.end) last = last && last.active ? last : { t, active: true }; else if (!last || !last.active) last = { t }; }
+  });
+  return last ? last.t : TERMS[0];
+}
+// ── Admission fee owed (accrued like school fees) ──
+// The moment a student is saved with status "Admitted", the class's admission fee
+// from Fee Schedule → Admission Fees is owed. Money received on the admission form
+// (student.fee) and any Revenue Tracker "Admission Fees" entry for that student
+// reduce it. Like tuition, the amount owed follows the current Fee Schedule.
+function admissionFeeDue(s) {
+  if (!s || s.status !== 'Admitted') return 0;
+  const f = (typeof FEE_BY_CLASS !== 'undefined' && FEE_BY_CLASS && FEE_BY_CLASS[s.cls]) || {};
+  return Math.round((parseFloat(f.admissionFee) || 0) * 100) / 100;
+}
+function admissionFeeStatus(studentId, dataObj) {
+  const d = dataObj || db;
+  const s = (d.admissions || []).find(a => a.id === studentId);
+  const due = admissionFeeDue(s);
+  const t = getStudentAdmissionFeeTotal(studentId, d);
+  const paid = Math.round((t.total || 0) * 100) / 100;
+  const bal = Math.round((due - paid) * 100) / 100;
+  let status;
+  if (due === 0 && paid === 0) status = 'N/A';
+  else if (bal < 0) status = 'Overpayment';
+  else if (bal === 0) status = 'Paid';
+  else if (paid === 0) status = 'Unpaid';
+  else status = 'Partial';
+  return { due, paid, base: t.base, topUps: t.topUps, bal, owing: Math.max(0, bal), status };
+}
+// School-wide admission-fee position (optionally for one admission term)
+function admissionFeeTotals(dataObj, term) {
+  const d = dataObj || db;
+  const r = { due: 0, paid: 0, owing: 0, students: 0, owingStudents: 0 };
+  (d.admissions || []).forEach(a => {
+    if (!a || a.status !== 'Admitted') return;
+    if (term && typeof newAdditionTerm === 'function' && newAdditionTerm(a, d) !== term) return;
+    const st = admissionFeeStatus(a.id, d);
+    if (st.due <= 0 && st.paid <= 0) return;
+    r.students++; r.due += st.due; r.paid += Math.min(st.paid, st.due); r.owing += st.owing;
+    if (st.owing > 0) r.owingStudents++;
+  });
+  ['due', 'paid', 'owing'].forEach(k => { r[k] = Math.round(r[k] * 100) / 100; });
+  return r;
+}
 // Other Revenue total, excluding "Admission Fees" entries (those are folded into
 // getAdmissionFeeTotal above instead, so they're never double-counted).
 function getOtherRevenueTotal(dataObj, term) {
@@ -19091,6 +19182,10 @@ function admHouseLabel(a) {
 
 function admFeePrintValue(a) {
   if (!a) return '';
+  if (a.status === 'Admitted' && typeof admissionFeeStatus === 'function') {
+    const st = admissionFeeStatus(a.id);
+    if (st.due > 0) return 'GHS ' + st.paid.toFixed(2) + (st.owing > 0 ? ' · owes ' + st.owing.toFixed(2) : ' · paid in full');
+  }
   const fee = parseFloat(a.fee);
   if (Number.isFinite(fee) && fee > 0) {
     const mode = a.feeMode ? ' · ' + a.feeMode : '';
@@ -19527,7 +19622,7 @@ function renderAdmissions() {
     setA('adm-kpi-filtered', String(rows.length));
     const feeSum = typeof getAdmissionFeeTotal === 'function' ? getAdmissionFeeTotal(db) : allAdm.reduce((s, a) => s + (parseFloat(a.fee) || 0), 0);
     setA('adm-kpi-fees', typeof fmt === 'function' ? fmt(feeSum) : String(feeSum));
-    setA('adm-kpi-fees-sub', 'All registration + Revenue Tracker admission fees');
+    { const _t = admissionFeeTotals(db); setA('adm-kpi-fees-sub', _t.owing > 0 ? 'Collected · still owed GHS ' + fmt(_t.owing) + ' of GHS ' + fmt(_t.due) : 'Registration + Revenue Tracker admission fees'); }
   } catch (e) { console.warn('adm KPIs', e); }
 
   const statusBadge = (a) => {
@@ -19578,7 +19673,9 @@ function renderAdmissions() {
     statsStrip.innerHTML = Object.entries(counts)
       .filter(([,n]) => n > 0)
       .map(([s, n]) => '<span class="adm-stat-pill ' + pillClass[s] + '">' + n + ' ' + s + '</span>')
-      .join('');
+      .join('') + (() => { const t = admissionFeeTotals(db); return t.owing > 0
+        ? '<span class="adm-stat-pill" style="background:var(--red-light,#fde8e8);color:var(--red);font-weight:700" title="Admission fees owed by Admitted students (Fee Schedule amount less payments)">Admission fees owed: GHS ' + fmt(t.owing) + ' · ' + t.owingStudents + ' student' + (t.owingStudents === 1 ? '' : 's') + '</span>'
+        : (t.students ? '<span class="adm-stat-pill" style="background:var(--green-light,#e6f4ea);color:var(--green)">Admission fees: all paid</span>' : ''); })();
   }
   // Sync mobile class filter options from desktop (populated by populateClassFilter)
   const mCls = document.getElementById('adm-class-filter-mobile');
@@ -19662,11 +19759,16 @@ function renderAdmissions() {
 
 
 function admFeeCell(a) {
-  const { total, base, topUps } = getStudentAdmissionFeeTotal(a.id);
-  if (topUps > 0) {
-    return `GHS ${fmt(total)}<div style="font-size:10px;color:var(--muted);font-weight:400">GHS ${fmt(base)} reg. + GHS ${fmt(topUps)} via Revenue Tracker</div>`;
+  const st = admissionFeeStatus(a.id);
+  const { total, base, topUps } = { total: st.paid, base: st.base, topUps: st.topUps };
+  let html = `GHS ${fmt(total)}`;
+  if (topUps > 0) html += `<div style="font-size:10px;color:var(--muted);font-weight:400">GHS ${fmt(base)} reg. + GHS ${fmt(topUps)} via Revenue Tracker</div>`;
+  if (st.due > 0) {
+    if (st.owing > 0) html += `<div style="font-size:10.5px;color:var(--red);font-weight:700">Owes GHS ${fmt(st.owing)} <span style="font-weight:400;color:var(--muted)">of ${fmt(st.due)}</span></div>`;
+    else if (st.bal < 0) html += `<div style="font-size:10.5px;color:var(--amber);font-weight:600">Overpaid GHS ${fmt(-st.bal)}</div>`;
+    else html += `<div style="font-size:10.5px;color:var(--green);font-weight:600">✓ Paid in full</div>`;
   }
-  return `GHS ${fmt(total)}`;
+  return html;
 }
 
 // ── ADMISSION MODAL STATE ──
@@ -19697,6 +19799,7 @@ function toggleAdmFeeFields() {
     feeTermWrap.style.opacity = '0.4';
     feeTermWrap.style.pointerEvents = 'none';
     document.getElementById('adm-fee').value = '0';
+    admFeeDueInfo();
   } else {
     feeWrap.style.opacity = '';
     feeWrap.style.pointerEvents = '';
@@ -19706,6 +19809,7 @@ function toggleAdmFeeFields() {
     feeTermWrap.style.pointerEvents = '';
     autofillAdmissionFee(); // status just became billable — make sure the fee reflects the current class right away
   }
+  admFeeDueInfo();
 }
 
 // Pre-fills "Admission Fee Paid" with whatever's currently configured in
@@ -19715,14 +19819,44 @@ function toggleAdmFeeFields() {
 // registrations (_editAdmId is null); editing an existing student never
 // overwrites their already-recorded fee, since that's real history, not a
 // value that should track today's rates.
+// Shows what the student owes for admission (Fee Schedule amount for the class)
+// and what will still be outstanding after this save.
+function _admOwedNote(id) {
+  try { const st = admissionFeeStatus(id); return st.owing > 0 ? ' · admission fee owed: GHS ' + fmt(st.owing) : ''; } catch (e) { return ''; }
+}
+function admFeeDueInfo() {
+  const box = document.getElementById('adm-fee-due-info');
+  if (!box) return;
+  const status = (document.getElementById('adm-status-sel') || {}).value;
+  const cls = (document.getElementById('adm-class-sel') || {}).value;
+  if (status !== 'Admitted') {
+    box.innerHTML = status === 'Pending' ? '<span style="color:var(--muted)">Admission fee becomes owed once the student is saved as <b>Admitted</b>.</span>' : '';
+    return;
+  }
+  const due = admissionFeeDue({ status: 'Admitted', cls });
+  const topUps = _editAdmId ? (getStudentAdmissionFeeTotal(_editAdmId).topUps || 0) : 0;
+  const now = parseFloat((document.getElementById('adm-fee') || {}).value) || 0;
+  const left = Math.round((due - now - topUps) * 100) / 100;
+  if (!due) { box.innerHTML = '<span style="color:var(--amber)">⚠ No admission fee is set for ' + esc(cls || 'this class') + ' in Fee Schedule → Admission Fees.</span>'; return; }
+  box.innerHTML = 'Admission fee for ' + esc(cls) + ': <b>GHS ' + fmt(due) + '</b>' +
+    (topUps ? ' · already received via Revenue Tracker: GHS ' + fmt(topUps) : '') + '<br>' +
+    (left > 0 ? '<span style="color:var(--red);font-weight:700">Outstanding after saving: GHS ' + fmt(left) + '</span>'
+      : left < 0 ? '<span style="color:var(--amber);font-weight:700">This is GHS ' + fmt(-left) + ' more than the admission fee</span>'
+      : '<span style="color:var(--green);font-weight:700">✓ Paid in full</span>') +
+    (left > 0 ? ' <button type="button" class="btn btn-sm btn-outline" style="padding:1px 8px;font-size:11px;margin-left:4px" onclick="document.getElementById(\'adm-fee\').value=' + Math.max(0, Math.round((due - topUps) * 100) / 100) + ';admFeeDueInfo()">Paid in full</button>' : '');
+}
 function autofillAdmissionFee() {
+  admFeeDueInfo();
   if (_editAdmId) return;
   const status = document.getElementById('adm-status-sel')?.value;
   if (status === 'Scholarship' || status === 'Continuing') return; // toggleAdmFeeFields() already forces these to 0
   const cls = document.getElementById('adm-class-sel')?.value;
   if (!cls) return;
-  const fees = FEE_BY_CLASS[cls];
-  document.getElementById('adm-fee').value = (fees && fees.admissionFee) || 0;
+  // The fee is now owed automatically; "paid now" starts empty so an unpaid
+  // admission is never recorded as cash received. Use "Paid in full" if it was.
+  const feeEl = document.getElementById('adm-fee');
+  if (feeEl && feeEl.dataset.touched !== '1') feeEl.value = '';
+  admFeeDueInfo();
 }
 
 function openAdmissionModal() {
@@ -19739,6 +19873,7 @@ function openAdmissionModal() {
   document.getElementById('adm-gender').value = 'Male';
   document.getElementById('adm-class-sel').value = 'Creche';
   document.getElementById('adm-status-sel').value = 'Admitted';
+  { const _f = document.getElementById('adm-fee'); if (_f) delete _f.dataset.touched; }
   const wdNew = document.getElementById('adm-withdrawn-date');
   if (wdNew) wdNew.value = '';
   populateHouseSelect('adm-house-sel');
@@ -19894,7 +20029,7 @@ function saveAdmission() {
     closeModal('admission-modal');
     renderAdmissions();
     renderDashboard();
-    toast('✅ Student updated: ' + name);
+    toast('✅ Student updated: ' + name + _admOwedNote(db.admissions[idx] && db.admissions[idx].id));
   } else {
     // ── CREATE new student ──
     const id = 'NAZ-' + String(db.nextAdmId).padStart(3,'0');
@@ -19934,7 +20069,7 @@ function saveAdmission() {
     saveDb();
     closeModal('admission-modal');
     renderAdmissions();
-    toast('✅ Student registered: ' + name);
+    toast('✅ Student registered: ' + name + _admOwedNote(s && s.id));
   }
 }
 
@@ -20319,6 +20454,22 @@ function ssPick(prefix, studentId) {
   if (descEl && descEl.dataset.ssAutoDesc) {
     descEl.value = descEl.dataset.ssAutoDesc.replace('{name}', s.name).replace('{cls}', s.cls);
   }
+  if (prefix === 'rev') revAdmOwingHint();
+}
+// Revenue Tracker → Admission Fees: show what the chosen student still owes
+function revAdmOwingHint() {
+  const box = document.getElementById('rev-adm-owing');
+  if (!box) return;
+  const sid = (document.getElementById('rev-student-sel') || {}).value;
+  const cat = (document.getElementById('rev-cat-sel') || {}).value;
+  if (!sid || cat !== 'Admission Fees') { box.innerHTML = ''; return; }
+  const st = admissionFeeStatus(sid);
+  const editing = (typeof _editingRevenueId !== 'undefined' && _editingRevenueId) ? (db.revenue || []).find(r => r.id === _editingRevenueId && r.studentId === sid && r.cat === 'Admission Fees' && isPostedFin(r)) : null;
+  const owing = Math.max(0, Math.round((st.bal + (editing ? (editing.amount || 0) : 0)) * 100) / 100);
+  box.innerHTML = st.due <= 0 ? '<span style="color:var(--amber)">No admission fee is set for this class in Fee Schedule.</span>'
+    : 'Admission fee GHS ' + fmt(st.due) + ' · paid GHS ' + fmt(st.paid - (editing ? (editing.amount || 0) : 0)) + ' · ' +
+      (owing > 0 ? '<b style="color:var(--red)">still owes GHS ' + fmt(owing) + '</b> <button type="button" class="btn btn-sm btn-outline" style="padding:1px 8px;font-size:11px" onclick="document.getElementById(\'rev-amount\').value=' + owing + '">Use</button>'
+        : '<b style="color:var(--green)">fully paid</b>');
 }
 
 function ssClose(prefix) {
@@ -21442,7 +21593,9 @@ function revCatChanged() {
   const descEl = document.getElementById('rev-desc');
   if (isAdm) {
     descEl.dataset.ssAutoDesc = 'Admission Fee — {name} ({cls})';
+    revAdmOwingHint();
   } else {
+    { const _b = document.getElementById('rev-adm-owing'); if (_b) _b.innerHTML = ''; }
     delete descEl.dataset.ssAutoDesc;
     document.getElementById('rev-student-search').value = '';
     document.getElementById('rev-student-sel').value = '';
@@ -21470,6 +21623,14 @@ function saveRevenue() {
   const desc = document.getElementById('rev-desc').value.trim();
   const amount = parseFloat(document.getElementById('rev-amount').value)||0;
   if (!desc || !amount) { toast('⚠ Description and amount required'); return; }
+  if (isAdm) {
+    const st = admissionFeeStatus(studentId);
+    const prev = _editingRevenueId ? (db.revenue || []).find(r => r.id === _editingRevenueId && r.studentId === studentId && r.cat === 'Admission Fees' && isPostedFin(r)) : null;
+    const owing = Math.round((st.bal + (prev ? (prev.amount || 0) : 0)) * 100) / 100;
+    if (st.due > 0 && amount > owing + 0.004 && !confirm(owing > 0
+      ? 'This student only owes GHS ' + fmt(owing) + ' in admission fees. Record GHS ' + fmt(amount) + ' anyway?'
+      : 'This student has already paid the admission fee in full. Record GHS ' + fmt(amount) + ' anyway?')) return;
+  }
   const mode = document.getElementById('rev-mode-sel').value;
   const bankAccountId = mode === 'Bank' ? document.getElementById('rev-bankacct-sel').value : null;
   const date = document.getElementById('rev-date').value;
@@ -58946,8 +59107,7 @@ function bsSyncControlAccounts() {
   let admRec = 0;
   (db.admissions || []).forEach(st => {
     if (st.status !== 'Admitted') return;
-    const due = parseFloat((FEE_BY_CLASS[st.cls] || {}).admissionFee) || 0;
-    if (due > 0) admRec += Math.max(0, due - (parseFloat(st.fee) || 0));
+    admRec += admissionFeeStatus(st.id).owing; // admission form payment + Revenue Tracker entries
   });
   admRec = r2(admRec);
   const feeLines = [];
@@ -59914,7 +60074,14 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
   const totalExpenses = expenses.reduce((a, e) => a + (e.amount || 0), 0);
   const totalPetty    = pettyCash.reduce((a, p) => a + (p.amount || 0), 0);
   const totalOutflow  = totalExpenses + totalPetty;
-  const netSurplus    = totalPaid + totalRevenue - totalOutflow;
+  // Admission (registration) fees received on the admission form — posted to the
+  // books (4020 Admission Fees) by postAdmissionFeeJournal() on the student's
+  // record date, so they are income here too. Revenue Tracker "Admission Fees"
+  // entries are already inside totalRevenue; both show on one "Admission Fees" line.
+  const admRegFees = _r2Mgmt(admitted.filter(a => (parseFloat(a.fee) || 0) > 0)
+    .filter(a => type !== 'management' || inDateRange({ date: a.createdDate || a.appdate || a.date || a.admissionDate || '' }))
+    .reduce((t, a) => t + (parseFloat(a.fee) || 0), 0));
+  const netSurplus    = totalPaid + totalRevenue + admRegFees - totalOutflow;
 
   // Per-term fee rows
   const termRows = TERMS.map(term => {
@@ -59926,8 +60093,18 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
     return `<tr><td>${term}</td><td>GHS ${fmt(b)}</td><td>GHS ${fmt(p)}</td><td style="color:var(--red)">GHS ${fmt(b - p)}</td><td>${b > 0 ? ((p/b)*100).toFixed(1) : '0.0'}%</td></tr>`;
   }).join('');
 
+  // ── New Additions for the term ──
+  const newAdd = newAdditionsSummary(db);
+  const focusTerm = reportFocusTerm(dateFrom, dateTo);
+  const naF = newAdd[focusTerm];
+  const admTot = admissionFeeTotals(db);
+  const naYear = TERMS.reduce((x, t) => ({ count: x.count + newAdd[t].count, male: x.male + newAdd[t].male, female: x.female + newAdd[t].female, fees: x.fees + newAdd[t].fees, due: x.due + newAdd[t].due, owing: x.owing + newAdd[t].owing }), { count: 0, male: 0, female: 0, fees: 0, due: 0, owing: 0 });
+  const naTermRows = TERMS.map(t => { const r = newAdd[t]; const hi = t === focusTerm ? ' style="background:var(--gold-light,#fff6dd);font-weight:600"' : '';
+    return `<tr${hi}><td>${t}${t === focusTerm ? ' ◀' : ''}</td><td style="text-align:center">${r.count}</td><td style="text-align:center">${r.male}</td><td style="text-align:center">${r.female}</td><td style="text-align:right">${fmt(r.due)}</td><td style="text-align:right">${fmt(r.fees)}</td><td style="text-align:right;padding-right:20px;color:${r.owing > 0 ? 'var(--red)' : 'inherit'}">${fmt(r.owing)}</td></tr>`; }).join('');
+  const naClassRows = CLASSES.concat(Object.keys(naF.byClass).filter(c => CLASSES.indexOf(c) < 0)).filter(c => naF.byClass[c]).map(c => { const r = naF.byClass[c];
+    return `<tr><td>${esc(c)}</td><td style="text-align:center">${r.count}</td><td style="text-align:center">${r.male}</td><td style="text-align:center">${r.female}</td><td style="text-align:right">${fmt(r.due)}</td><td style="text-align:right">${fmt(r.fees)}</td><td style="text-align:right;padding-right:20px;color:${r.owing > 0 ? 'var(--red)' : 'inherit'}">${fmt(r.owing)}</td></tr>`; }).join('');
   // ── Additional computed data for full template ──
-  const totalIncome     = totalPaid + totalRevenue;
+  const totalIncome     = totalPaid + totalRevenue + admRegFees;
   const pcIn  = pettyCash.filter(p => p.type === 'receipt' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
   const pcOut = pettyCash.filter(p => p.type === 'payment' && p.status === 'approved').reduce((a,p) => a + (p.amount||0), 0);
   // Cash at Bank / MoMo / Hand — same automatic calculation used by the Balance Sheet, Cash
@@ -59952,7 +60129,8 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
 
   // Debtors list (outstanding > 0)
   const debtors = admitted
-    .map(s => { const c = calcStudentStatus(s.id); return {...s, owing: c.totalBilled - c.totalPaid}; })
+    .map(s => { const c = calcStudentStatus(s.id); const feeOwing = Math.max(0, c.totalBilled - c.totalPaid); const admOwing = admissionFeeStatus(s.id).owing;
+      return {...s, feeOwing, admOwing, owing: Math.round((feeOwing + admOwing) * 100) / 100}; })
     .filter(s => s.owing > 0)
     .sort((a,b) => b.owing - a.owing);
 
@@ -59963,6 +60141,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
   // Revenue breakdown
   const revByCategory = {};
   revenues.forEach(r => { revByCategory[r.cat] = (revByCategory[r.cat]||0) + (r.amount||0); });
+  if (admRegFees > 0) revByCategory['Admission Fees'] = (revByCategory['Admission Fees'] || 0) + admRegFees;
 
   // Financial ratios
   const staffCost = expByCategory['Payroll Expenses'] || 0;
@@ -60036,6 +60215,22 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
       <div class="card-header" style="background:var(--navy)">
         <span class="card-title" style="color:var(--gold2)">1 · Executive Summary — Key Highlights</span>
       </div>
+      <div class="mgmt-newadd-hero" style="display:flex;flex-wrap:wrap;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);background:linear-gradient(90deg,rgba(201,162,39,.12),transparent)">
+        <div style="flex:1 1 200px">
+          <div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:700">Total New Additions — ${focusTerm}</div>
+          <div style="font-size:30px;font-weight:800;color:var(--navy);line-height:1.1">${naF.count} <span style="font-size:13px;font-weight:600;color:var(--muted)">new student${naF.count === 1 ? '' : 's'}</span></div>
+          <div style="font-size:12px;color:var(--muted)">Boys ${naF.male} · Girls ${naF.female}${naF.scholarship ? ' · Scholarship ' + naF.scholarship : ''}${naF.withdrawn ? ' · Since withdrawn ' + naF.withdrawn : ''}</div>
+        </div>
+        <div style="flex:1 1 160px">
+          <div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:700">Admission Fees from New Additions</div>
+          <div style="font-size:22px;font-weight:800;color:var(--green);line-height:1.3">GHS ${fmt(naF.fees)}</div>
+          <div style="font-size:12px;color:${naF.owing > 0 ? 'var(--red)' : 'var(--muted)'};font-weight:${naF.owing > 0 ? 700 : 400}">Due GHS ${fmt(naF.due)} · Outstanding GHS ${fmt(naF.owing)}</div>
+        </div>
+        <div style="flex:1 1 160px">
+          <div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:700">New Additions — Year to Date</div>
+          <div style="font-size:22px;font-weight:800;color:var(--navy);line-height:1.3">${naYear.count} <span style="font-size:12px;font-weight:600;color:var(--muted)">· GHS ${fmt(naYear.fees)}</span></div>
+        </div>
+      </div>
       <table>
         <thead><tr><th>Item</th><th style="text-align:right;padding-right:20px">Amount (GHS)</th></tr></thead>
         <tbody>
@@ -60046,6 +60241,7 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
           <tr><td>Mobile Money</td><td style="text-align:right;padding-right:20px">${fmt(cashMomo)}</td></tr>
           <tr><td>Cash in Hand</td><td style="text-align:right;padding-right:20px">${fmt(cashHand)}</td></tr>
           <tr><td>Outstanding School Fees</td><td style="text-align:right;padding-right:20px;color:var(--amber)">${fmt(outstanding)}</td></tr>
+          <tr><td>Outstanding Admission Fees</td><td style="text-align:right;padding-right:20px;color:var(--amber)">${fmt(admTot.owing)}</td></tr>
           <tr><td>Total Payables (Recorded Expenses)</td><td style="text-align:right;padding-right:20px">${fmt(totalExpenses)}</td></tr>
         </tbody>
       </table>
@@ -60229,7 +60425,29 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
           <tr><td>Percentage Outstanding</td><td style="text-align:right;padding-right:20px;color:var(--red);font-weight:600">${outstandingRatio}%</td></tr>
         </tbody>
       </table>
+      <div style="padding:10px 16px 4px;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600;border-top:1px solid var(--border);margin-top:4px">Admission Fees (Admitted students)</div>
+      <table style="margin-bottom:0">
+        <tbody>
+          <tr><td>Admission Fees Expected <span style="font-size:10px;color:var(--muted)">(Fee Schedule × ${admTot.students} admitted student${admTot.students === 1 ? '' : 's'})</span></td><td style="text-align:right;padding-right:20px">${fmt(admTot.due)}</td></tr>
+          <tr><td>Admission Fees Collected</td><td style="text-align:right;padding-right:20px;color:var(--green)">${fmt(admTot.paid)}</td></tr>
+          <tr><td>Admission Fees Outstanding <span style="font-size:10px;color:var(--muted)">(${admTot.owingStudents} student${admTot.owingStudents === 1 ? '' : 's'})</span></td><td style="text-align:right;padding-right:20px;color:var(--red);font-weight:600">${fmt(admTot.owing)}</td></tr>
+          <tr><td>Percentage Collected</td><td style="text-align:right;padding-right:20px;color:var(--green);font-weight:600">${admTot.due > 0 ? (admTot.paid / admTot.due * 100).toFixed(1) : '0.0'}%</td></tr>
+          <tr style="font-weight:700;background:var(--cream,#faf6ec)"><td>Total Outstanding (School Fees + Admission Fees)</td><td style="text-align:right;padding-right:20px;color:var(--red)">${fmt(outstanding + admTot.owing)}</td></tr>
+        </tbody>
+      </table>
 
+      <div style="padding:10px 16px 4px;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600;border-top:1px solid var(--border);margin-top:4px">New Additions (Newly Admitted Students) by Term</div>
+      <table>
+        <thead><tr><th>Term</th><th style="text-align:center">New Students</th><th style="text-align:center">Boys</th><th style="text-align:center">Girls</th><th style="text-align:right">Fee Due (GHS)</th><th style="text-align:right">Paid (GHS)</th><th style="text-align:right;padding-right:20px">Outstanding (GHS)</th></tr></thead>
+        <tbody>${naTermRows}</tbody>
+        <tfoot><tr><td>Total for the Year</td><td style="text-align:center">${naYear.count}</td><td style="text-align:center">${naYear.male}</td><td style="text-align:center">${naYear.female}</td><td style="text-align:right">${fmt(naYear.due)}</td><td style="text-align:right">${fmt(naYear.fees)}</td><td style="text-align:right;padding-right:20px">${fmt(naYear.owing)}</td></tr></tfoot>
+      </table>
+      <div style="padding:10px 16px 4px;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600;border-top:1px solid var(--border);margin-top:4px">New Additions by Class — ${focusTerm}</div>
+      <table>
+        <thead><tr><th>Class</th><th style="text-align:center">New Students</th><th style="text-align:center">Boys</th><th style="text-align:center">Girls</th><th style="text-align:right">Fee Due (GHS)</th><th style="text-align:right">Paid (GHS)</th><th style="text-align:right;padding-right:20px">Outstanding (GHS)</th></tr></thead>
+        <tbody>${naClassRows || `<tr><td colspan="7" style="text-align:center;color:var(--muted);font-style:italic">No new students admitted in ${focusTerm}</td></tr>`}</tbody>
+        <tfoot><tr><td>Total New Additions — ${focusTerm}</td><td style="text-align:center">${naF.count}</td><td style="text-align:center">${naF.male}</td><td style="text-align:center">${naF.female}</td><td style="text-align:right">${fmt(naF.due)}</td><td style="text-align:right">${fmt(naF.fees)}</td><td style="text-align:right;padding-right:20px">${fmt(naF.owing)}</td></tr></tfoot>
+      </table>
       <div style="padding:10px 16px 4px;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600;border-top:1px solid var(--border);margin-top:4px">Outstanding Fees by Class</div>
       <table>
         <thead><tr><th>Class</th><th>Expected (GHS)</th><th>Collected (GHS)</th><th>Outstanding (GHS)</th></tr></thead>
@@ -60246,17 +60464,20 @@ function renderReport(type, mgmtDateFrom, mgmtDateTo) {
         <span class="card-title" style="color:var(--gold2)">6 · Accounts Receivable</span>
       </div>
       <table>
-        <thead><tr><th>Student / Parent</th><th>Class</th><th>Amount Owing (GHS)</th><th>Status</th></tr></thead>
+        <thead><tr><th>Student / Parent</th><th>Class</th><th style="text-align:right">School Fees (GHS)</th><th style="text-align:right">Admission Fee (GHS)</th><th style="text-align:right">Total Owing (GHS)</th><th>Status</th></tr></thead>
         <tbody>
           ${debtors.length ? debtors.slice(0,20).map(s => `
             <tr>
               <td>${esc(s.name)}</td>
               <td>${esc(s.cls)}</td>
-              <td style="color:var(--red);font-weight:600">${fmt(s.owing)}</td>
+              <td style="text-align:right">${fmt(s.feeOwing)}</td>
+              <td style="text-align:right">${s.admOwing > 0 ? fmt(s.admOwing) : '—'}</td>
+              <td style="text-align:right;color:var(--red);font-weight:600">${fmt(s.owing)}</td>
               <td><span class="badge badge-unpaid">Outstanding</span></td>
-            </tr>`).join('') : `<tr><td colspan="4" style="text-align:center;color:var(--green);font-style:italic">✅ No outstanding receivables</td></tr>`}
+            </tr>`).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--green);font-style:italic">✅ No outstanding receivables</td></tr>`}
         </tbody>
-        ${debtors.length > 20 ? `<tfoot><tr><td colspan="4" style="color:var(--muted);font-style:italic">Showing top 20 of ${debtors.length} debtors</td></tr></tfoot>` : ''}
+        <tfoot>${debtors.length > 20 ? `<tr><td colspan="6" style="color:var(--muted);font-style:italic">Showing top 20 of ${debtors.length} debtors</td></tr>` : ''}
+          ${debtors.length ? `<tr><td colspan="2">Total (all ${debtors.length} debtors)</td><td style="text-align:right">${fmt(debtors.reduce((t, x) => t + x.feeOwing, 0))}</td><td style="text-align:right">${fmt(debtors.reduce((t, x) => t + x.admOwing, 0))}</td><td style="text-align:right;color:var(--red)">${fmt(debtors.reduce((t, x) => t + x.owing, 0))}</td><td></td></tr>` : ''}</tfoot>
       </table>
     </div>
 
